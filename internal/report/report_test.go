@@ -241,3 +241,51 @@ func TestReportViewsSurviveMissingScenarios(t *testing.T) {
 		}
 	}
 }
+
+func TestReportShowsWebSocketsInTheirOwnSection(t *testing.T) {
+	t.Parallel()
+
+	snapshot := sampleSnapshot(false)
+	snapshot.WebSockets = []metrics.WebSocketSummary{
+		{
+			Name: "WS /live", Sessions: 1234, Attempts: 1250, ConnectFailures: 16,
+			ConnectFailureRate: 16.0 / 1250,
+			Connecting:         map[string]float64{"p95": 42},
+			Duration:           map[string]float64{"p95": 61000},
+			MsgsSent:           5000, MsgsReceived: 7000,
+		},
+		// Every dial refused: no handshake time and no session duration,
+		// which must render as a dash rather than a fabricated "0ms".
+		{Name: "WS /refused", Attempts: 3, ConnectFailures: 3, ConnectFailureRate: 1},
+	}
+
+	html := render(t, snapshot)
+
+	start := strings.Index(html, "<h2>WebSocket sessions</h2>")
+	if start < 0 {
+		t.Fatal("no WebSocket section in the report")
+	}
+	section := html[start:]
+	section = section[:strings.Index(section, "</table>")]
+	for _, want := range []string{"WS /live", "1,234", "42", "1.28%", "5,000", "7,000", "WS /refused", "—"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("WebSocket section lacks %q", want)
+		}
+	}
+
+	requests := html[strings.Index(html, "<h2>Requests by endpoint</h2>"):start]
+	if strings.Contains(requests, "WS /") {
+		t.Error("a WebSocket name leaked into the request table")
+	}
+	if strings.Contains(html, "<script") {
+		t.Error("the WebSocket section introduced a script")
+	}
+}
+
+func TestReportOmitsWebSocketSectionWithoutSessions(t *testing.T) {
+	t.Parallel()
+
+	if html := render(t, sampleSnapshot(false)); strings.Contains(html, "WebSocket sessions") {
+		t.Error("a run with no WebSocket traffic rendered an empty WebSocket section")
+	}
+}

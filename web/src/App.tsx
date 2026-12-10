@@ -20,7 +20,14 @@ import {
 } from './lib/latency';
 import { useChartColors, useTheme } from './lib/theme';
 import { useMotionPreference, type MotionChoice } from './lib/motion';
-import { Agents, EndpointTable, EventLog, Failures, Thresholds } from './components/Panels';
+import {
+  Agents,
+  EndpointTable,
+  EventLog,
+  Failures,
+  Thresholds,
+  WebSocketTable,
+} from './components/Panels';
 import { StartRunDialog } from './components/StartRunDialog';
 import { StatTile } from './components/StatTile';
 import { TimeChart, type ChartSeries } from './components/TimeChart';
@@ -115,7 +122,18 @@ export default function App() {
   const [restarting, setRestarting] = useState(false);
   const [restartError, setRestartError] = useState<string | null>(null);
 
-  const { run, ticks, totals, agents, endpoints, failures, series, events, thresholds } = live;
+  const {
+    run,
+    ticks,
+    totals,
+    agents,
+    endpoints,
+    webSockets,
+    failures,
+    series,
+    events,
+    thresholds,
+  } = live;
 
   // Runs the same configuration again, with no detour through the editor —
   // for the common case of "that looked fine, do it again" or "fixed the
@@ -663,6 +681,8 @@ export default function App() {
             selected={highlightedRequests}
             onSelect={toggleRequest}
           />
+
+          <WebSocketTable sockets={webSockets} />
 
           <Failures failures={failures} stats={run.stats} />
 

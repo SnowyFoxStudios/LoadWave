@@ -123,6 +123,7 @@ func (r *reporter) final(snapshot coordinator.Snapshot) {
 
 	r.printTotals(snapshot)
 	r.printEndpoints(snapshot)
+	r.printWebSockets(snapshot)
 	r.printThresholds(run.Thresholds)
 	r.printWarnings(run.Stats)
 }
@@ -211,6 +212,41 @@ func (r *reporter) printEndpoints(snapshot coordinator.Snapshot) {
 			formatMillis(endpoint.Percentiles["p99"]),
 			formatMillis(endpoint.Max),
 			formatPercent(endpoint.ErrorRate))
+	}
+	_ = writer.Flush()
+	fmt.Fprintln(r.out)
+}
+
+// printWebSockets renders the per-name WebSocket breakdown.
+//
+// Sessions get their own table rather than rows in the request one: a session
+// has a handshake time, not a response time, and squeezing it into the request
+// columns printed it as zero requests.
+func (r *reporter) printWebSockets(snapshot coordinator.Snapshot) {
+	if len(snapshot.WebSockets) == 0 {
+		return
+	}
+
+	writer := tabwriter.NewWriter(r.out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(writer, "  WEBSOCKET\tSESSIONS\tCONNECT P95\tCONNECT FAILED\tSENT\tRECEIVED\tDURATION P95")
+
+	for _, ws := range snapshot.WebSockets {
+		duration := "—"
+		if p95, ok := ws.Duration["p95"]; ok {
+			duration = formatMillis(p95)
+		}
+		connect := "—"
+		if p95, ok := ws.Connecting["p95"]; ok {
+			connect = formatMillis(p95)
+		}
+		fmt.Fprintf(writer, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			truncate(ws.Name, 44),
+			formatCount(ws.Sessions),
+			connect,
+			formatPercent(ws.ConnectFailureRate),
+			formatCount(ws.MsgsSent),
+			formatCount(ws.MsgsReceived),
+			duration)
 	}
 	_ = writer.Flush()
 	fmt.Fprintln(r.out)

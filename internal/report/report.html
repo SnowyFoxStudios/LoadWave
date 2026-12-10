@@ -669,6 +669,36 @@
         <p class="empty">No requests were recorded.</p>
       {{ end }}
 
+      {{ if .WebSockets }}
+        <h2>WebSocket sessions</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Connection</th>
+              <th>Sessions</th>
+              <th>Connect p95</th>
+              <th>Connect failed</th>
+              <th>Sent</th>
+              <th>Received</th>
+              <th>Duration p95</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{ range .WebSockets }}
+              <tr>
+                <td class="mono">{{ .Name }}</td>
+                <td class="num">{{ count .Sessions }}</td>
+                <td class="num">{{ with index .Connecting "p95" }}{{ millis . }}{{ else }}—{{ end }}</td>
+                <td class="num {{ if gt .ConnectFailureRate 0.0 }}bad{{ end }}">{{ percent .ConnectFailureRate }}</td>
+                <td class="num">{{ count .MsgsSent }}</td>
+                <td class="num">{{ count .MsgsReceived }}</td>
+                <td class="num">{{ with index .Duration "p95" }}{{ millis . }}{{ else }}—{{ end }}</td>
+              </tr>
+            {{ end }}
+          </tbody>
+        </table>
+      {{ end }}
+
       <h2>Failed requests</h2>
       {{ if .Failures }}
         <table>

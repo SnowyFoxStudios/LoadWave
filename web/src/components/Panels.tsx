@@ -7,6 +7,7 @@ import type {
   RunEvent,
   StoreStats,
   ThresholdResult,
+  WebSocketSummary,
 } from '../api/types';
 import {
   formatAgo,
@@ -243,6 +244,78 @@ export function EndpointTable({
                   {formatPercent(row.errorRate)}
                 </td>
                 <td className="tnum text-ink-3 px-3 py-2 text-right">{formatBytes(row.bytesIn)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+/**
+ * The per-name WebSocket breakdown.
+ *
+ * Its own table rather than rows in the request one: a session has a handshake
+ * time instead of a response time and messages instead of responses, so in the
+ * request columns it could only ever show as zero requests and a dash.
+ */
+export function WebSocketTable({ sockets }: { sockets: WebSocketSummary[] }) {
+  if (sockets.length === 0) return null;
+
+  const cell = 'tnum text-ink-2 px-3 py-2 text-right';
+  const heading = 'text-ink-3 px-3 py-2 text-right text-xs font-medium';
+
+  return (
+    <Panel title="WebSocket sessions" action={<span className="text-ink-3 text-xs">by name</span>}>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[52rem] border-collapse text-sm">
+          <thead className="border-line border-b">
+            <tr>
+              <th scope="col" className="text-ink-3 px-3 py-2 text-left text-xs font-medium">
+                Connection
+              </th>
+              <th scope="col" className={heading}>
+                Sessions
+              </th>
+              <th scope="col" className={heading}>
+                Connect p95
+              </th>
+              <th scope="col" className={heading}>
+                Connect failed
+              </th>
+              <th scope="col" className={heading}>
+                Sent
+              </th>
+              <th scope="col" className={heading}>
+                Received
+              </th>
+              <th scope="col" className={heading}>
+                Duration p95
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-line divide-y">
+            {sockets.map((row) => (
+              <tr key={row.name} className="hover:bg-surface-2">
+                <th scope="row" className="max-w-[22rem] truncate px-3 py-2 text-left font-normal">
+                  <span className="text-ink font-mono text-xs">{row.name}</span>
+                </th>
+                <td className={cell}>{formatCount(row.sessions)}</td>
+                <td className="tnum text-ink px-3 py-2 text-right font-medium">
+                  {formatMillis(row.connecting?.p95)}
+                </td>
+                <td
+                  className={cn(
+                    'tnum px-3 py-2 text-right',
+                    row.connectFailureRate > 0 ? 'text-critical font-medium' : 'text-ink-2',
+                  )}
+                >
+                  {formatPercent(row.connectFailureRate)}
+                </td>
+                <td className={cell}>{formatCount(row.msgsSent)}</td>
+                <td className={cell}>{formatCount(row.msgsReceived)}</td>
+                <td className={cell}>{formatMillis(row.duration?.p95)}</td>
               </tr>
             ))}
           </tbody>

@@ -190,6 +190,27 @@ export interface EndpointSummary {
   bytesIn: number;
 }
 
+/**
+ * One WebSocket name's whole-run view. Kept apart from `EndpointSummary`
+ * because a session has a handshake time rather than a response time, and
+ * messages rather than responses.
+ */
+export interface WebSocketSummary {
+  name: string;
+  /** Connections opened successfully. */
+  sessions: number;
+  /** Dial attempts, successful or not. */
+  attempts: number;
+  connectFailures: number;
+  connectFailureRate: number;
+  /** Handshake time percentiles, in milliseconds. */
+  connecting?: Record<string, number>;
+  /** Lifetime percentiles of closed sessions, in milliseconds. */
+  duration?: Record<string, number>;
+  msgsSent: number;
+  msgsReceived: number;
+}
+
 /** One kind of failure, aggregated over the whole run. */
 export interface FailureSummary {
   name: string;
@@ -227,6 +248,8 @@ export interface Snapshot {
    * cannot be reconstructed from `series` in the browser.
    */
   endpoints?: EndpointSummary[];
+  /** Per-name WebSocket sessions; absent when the run opened none. */
+  webSockets?: WebSocketSummary[];
   /** What went wrong, and why — the half the metrics cannot express. */
   failures?: FailureSummary[];
 }

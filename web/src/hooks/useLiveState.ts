@@ -12,6 +12,7 @@ import type {
   Snapshot,
   ThresholdResult,
   Tick,
+  WebSocketSummary,
 } from '../api/types';
 
 /**
@@ -47,6 +48,7 @@ export interface LiveState {
   ticks: Tick[];
   totals: Record<string, SeriesSummary>;
   endpoints: EndpointSummary[];
+  webSockets: WebSocketSummary[];
   failures: FailureSummary[];
   series: SeriesSummary[];
   events: RunEvent[];
@@ -94,6 +96,7 @@ export function useLiveState(): LiveState {
   const [ticks, setTicks] = useState<Tick[]>([]);
   const [totals, setTotals] = useState<Record<string, SeriesSummary>>({});
   const [endpoints, setEndpoints] = useState<EndpointSummary[]>([]);
+  const [webSockets, setWebSockets] = useState<WebSocketSummary[]>([]);
   const [failures, setFailures] = useState<FailureSummary[]>([]);
   const [series, setSeries] = useState<SeriesSummary[]>([]);
   const [events, setEvents] = useState<RunEvent[]>([]);
@@ -112,6 +115,7 @@ export function useLiveState(): LiveState {
     setAgents(snapshot.agents ?? []);
     setTotals(snapshot.totals ?? {});
     setEndpoints(snapshot.endpoints ?? []);
+    setWebSockets(snapshot.webSockets ?? []);
     setFailures(snapshot.failures ?? []);
     setSeries(snapshot.series ?? []);
     setEvents((snapshot.events ?? []).slice(-MAX_EVENTS));
@@ -188,6 +192,7 @@ export function useLiveState(): LiveState {
         .then((snapshot) => {
           setTotals(snapshot.totals ?? {});
           setEndpoints(snapshot.endpoints ?? []);
+          setWebSockets(snapshot.webSockets ?? []);
           setFailures(snapshot.failures ?? []);
           setSeries(snapshot.series ?? []);
           setRuns(snapshot.runs ?? []);
@@ -215,6 +220,7 @@ export function useLiveState(): LiveState {
     ticks,
     totals,
     endpoints,
+    webSockets,
     failures,
     series,
     events,
