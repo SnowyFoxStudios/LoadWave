@@ -122,6 +122,7 @@ type HTTPConfig struct {
 	MaxIdleConnsPerHost   int               `yaml:"maxIdleConnsPerHost"`
 	DisableKeepAlives     bool              `yaml:"disableKeepAlives"`
 	DisableCompression    bool              `yaml:"disableCompression"`
+	DisableCookies        bool              `yaml:"disableCookies"`
 	FollowRedirects       bool              `yaml:"followRedirects"`
 	MaxRedirects          int               `yaml:"maxRedirects"`
 	IsolatePerVU          bool              `yaml:"isolatePerVU"`
@@ -419,6 +420,7 @@ func (c *Config) HTTPOptions() loadwave.HTTPOptions {
 		MaxIdleConnsPerHost:   c.HTTP.MaxIdleConnsPerHost,
 		DisableKeepAlives:     c.HTTP.DisableKeepAlives,
 		DisableCompression:    c.HTTP.DisableCompression,
+		DisableCookies:        c.HTTP.DisableCookies,
 		FollowRedirects:       c.HTTP.FollowRedirects,
 		MaxRedirects:          c.HTTP.MaxRedirects,
 		IsolatePerVU:          c.HTTP.IsolatePerVU,

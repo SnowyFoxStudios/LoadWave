@@ -748,3 +748,40 @@ func TestPlanRejectsNegativeCounts(t *testing.T) {
 		t.Fatalf("Plan accepted a negative worker count: %v", err)
 	}
 }
+
+// Cookies are on unless a run says otherwise, and the switch has to survive
+// the trip to a worker on another host.
+func TestCookiesConfiguration(t *testing.T) {
+	t.Parallel()
+
+	on, err := scenario.Parse([]byte(`
+baseURL: https://example.com
+load: { executor: constant-vus, vus: 1, duration: 1s }
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if on.HTTPOptions().DisableCookies {
+		t.Error("an unconfigured run had cookies disabled")
+	}
+
+	off, err := scenario.Parse([]byte(`
+baseURL: https://example.com
+load: { executor: constant-vus, vus: 1, duration: 1s }
+http: { disableCookies: true }
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	plan, err := off.Plan()
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	recovered, err := scenario.FromPlan(plan)
+	if err != nil {
+		t.Fatalf("FromPlan: %v", err)
+	}
+	if !recovered.HTTPOptions().DisableCookies {
+		t.Error("disableCookies: true was lost on the way to the worker")
+	}
+}

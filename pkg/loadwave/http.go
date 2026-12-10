@@ -13,11 +13,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // HTTPOptions configures how a run talks HTTP. Defaults are tuned for load
@@ -55,6 +58,20 @@ type HTTPOptions struct {
 
 	// DisableCompression stops the transport requesting gzip.
 	DisableCompression bool
+
+	// DisableCookies turns off the per-VU cookie jar.
+	//
+	// By default every virtual user keeps its own cookies, the way a browser
+	// does: a Set-Cookie from a login is sent back on that user's later
+	// requests, honouring Domain, Path, Secure and expiry, and is never seen
+	// by any other VU — the jar belongs to the VU's client, not to the
+	// transport, so this holds even when connection pools are shared. Without
+	// it, a session-based application is only ever tested on its anonymous
+	// path, which is rarely the path that matters.
+	//
+	// Turn it off for a pure throughput test against an endpoint that sets
+	// cookies you do not want echoed back.
+	DisableCookies bool
 
 	// FollowRedirects makes the client follow 3xx responses. Off by default:
 	// a load test usually wants to measure the redirect itself.
@@ -243,7 +260,23 @@ func (f *HTTPClientFactory) New() *HTTPClient {
 		},
 	}
 
+	if !f.opts.DisableCookies {
+		// Built here, per client, rather than once on the factory: a jar
+		// shared between VUs would hand one user's session to every other.
+		client.Jar = newCookieJar()
+	}
+
 	return &HTTPClient{opts: &f.opts, base: f.base, client: client, transport: transport, owned: owned}
+}
+
+// newCookieJar returns an empty jar that applies the public suffix list, so a
+// server cannot set a cookie for a whole registry-controlled domain such as
+// co.uk and have it sent to every site beneath it.
+func newCookieJar() http.CookieJar {
+	// cookiejar.New only fails on options it does not have; with these it
+	// cannot return an error.
+	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+	return jar
 }
 
 // Close releases the shared transport's pooled connections.
@@ -273,6 +306,52 @@ func (c *HTTPClient) close() error {
 		c.transport.CloseIdleConnections()
 	}
 	return nil
+}
+
+// ErrCookiesDisabled is returned by SetCookies when the run was configured
+// with HTTPOptions.DisableCookies.
+var ErrCookiesDisabled = errors.New("cookies are disabled for this run (HTTPOptions.DisableCookies)")
+
+// Cookies returns the cookies this VU would send to rawURL, which may be
+// relative to the run's base URL. Only names and values are filled in — the
+// same information the server sees in the Cookie header. It returns nil when
+// cookies are disabled, the URL cannot be resolved, or there are none.
+func (c *HTTPClient) Cookies(rawURL string) []*http.Cookie {
+	if c.client.Jar == nil {
+		return nil
+	}
+	target, err := c.resolve(rawURL, nil)
+	if err != nil {
+		return nil
+	}
+	return c.client.Jar.Cookies(target)
+}
+
+// SetCookies stores cookies in this VU's jar as if rawURL had set them, for
+// seeding a session obtained some other way. The usual Domain and Path rules
+// apply, relative to rawURL.
+func (c *HTTPClient) SetCookies(rawURL string, cookies ...*http.Cookie) error {
+	if c.client.Jar == nil {
+		return ErrCookiesDisabled
+	}
+	target, err := c.resolve(rawURL, nil)
+	if err != nil {
+		return err
+	}
+	c.client.Jar.SetCookies(target, cookies)
+	return nil
+}
+
+// ClearCookies forgets every cookie this VU holds, as a logout or a fresh
+// browser profile would. Other VUs are unaffected. It does nothing when
+// cookies are disabled.
+func (c *HTTPClient) ClearCookies() {
+	if c.client.Jar == nil {
+		return
+	}
+	// The standard jar has no way to empty it; replacing it is equivalent and
+	// safe because only this VU's goroutine ever uses the client.
+	c.client.Jar = newCookieJar()
 }
 
 // Request describes one HTTP call.
@@ -506,7 +585,7 @@ func (c *HTTPClient) execute(
 		httpReq = httpReq.WithContext(httptrace.WithClientTrace(httpReq.Context(), tr.clientTrace()))
 	}
 
-	resp.BytesOut = int64(len(body)) + estimateHeaderBytes(httpReq)
+	resp.BytesOut = int64(len(body)) + estimateHeaderBytes(httpReq) + c.estimateCookieBytes(target)
 
 	start := time.Now()
 	httpResp, err := c.client.Do(httpReq)
@@ -884,6 +963,28 @@ func estimateHeaderBytes(req *http.Request) int64 {
 		}
 	}
 	return int64(total + len("\r\n"))
+}
+
+// estimateCookieBytes approximates the Cookie header the client will add from
+// the jar. The jar is consulted inside client.Do, after the request head has
+// been estimated, so without this a cookie-heavy session would look lighter on
+// the wire than it is.
+func (c *HTTPClient) estimateCookieBytes(target *url.URL) int64 {
+	if c.client.Jar == nil {
+		return 0
+	}
+	cookies := c.client.Jar.Cookies(target)
+	if len(cookies) == 0 {
+		return 0
+	}
+	total := len("Cookie: \r\n")
+	for i, ck := range cookies {
+		if i > 0 {
+			total += len("; ")
+		}
+		total += len(ck.Name) + len("=") + len(ck.Value)
+	}
+	return int64(total)
 }
 
 // msOf converts a duration to fractional milliseconds, the unit every latency

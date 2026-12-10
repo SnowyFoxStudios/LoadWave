@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per-endpoint table, agent health and an event log.
 - REST and WebSocket APIs covering everything the dashboard can do.
 - `loadwave validate`, for checking a configuration in a pre-commit hook.
+- A cookie jar per virtual user, on by default, so applications with
+  cookie-based sessions can be tested on their signed-in path from both the Go
+  SDK and YAML. Jars are never shared between VUs, even on a shared connection
+  pool, and cookies set during a followed redirect are kept. The SDK adds
+  `HTTPClient.Cookies`, `SetCookies` and `ClearCookies` for logout and
+  re-login flows; `http.disableCookies` (`HTTPOptions.DisableCookies`) turns
+  the jar off.
 - Cardinality limits on every tier, with dropped samples surfaced in the report
   rather than silently understating the results.
 
