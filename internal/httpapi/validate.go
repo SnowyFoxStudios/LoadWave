@@ -42,6 +42,9 @@ type ValidateSummary struct {
 	PacingDefaulted bool               `json:"pacingDefaulted"`
 	Scenarios       []ValidateScenario `json:"scenarios"`
 	Thresholds      []string           `json:"thresholds,omitempty"`
+	// StopOnThresholdFailure says whether an abortOnFail breach would stop
+	// the run, or only be reported while it carries on.
+	StopOnThresholdFailure bool `json:"stopOnThresholdFailure"`
 }
 
 // ValidateScenario is one scenario as the runner would see it.
@@ -150,6 +153,7 @@ func (s *Server) validateConfig(body []byte) ValidateResult {
 	for _, t := range cfg.Thresholds {
 		summary.Thresholds = append(summary.Thresholds, t.String())
 	}
+	summary.StopOnThresholdFailure = cfg.StopOnThresholdFailure
 
 	return ValidateResult{Valid: true, Summary: summary}
 }

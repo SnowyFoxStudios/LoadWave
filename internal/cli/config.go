@@ -41,6 +41,8 @@ type planFlags struct {
 	headers    []string
 	timeout    time.Duration
 	betweenReq string
+
+	stopOnThreshold bool
 }
 
 // register attaches the plan flags to a command.
@@ -74,6 +76,9 @@ func (f *planFlags) register(flags *pflag.FlagSet) {
 	flags.StringArrayVar(&f.thresholds, "threshold", nil,
 		"pass/fail assertion, e.g. http_req_duration:p95<500, or scoped to one request\n"+
 			"with a tag selector: 'http_req_duration{name:GET /api/{id}}:p95<300' (repeatable)")
+	flags.BoolVar(&f.stopOnThreshold, "stop-on-threshold-failure", false,
+		"stop the run when a threshold marked abortOnFail is breached\n"+
+			"(default: breaches are reported and exit 2, but the run finishes)")
 	flags.BoolVar(&f.insecure, "insecure", false,
 		"skip TLS certificate verification")
 	flags.StringSliceVarP(&f.headers, "header", "H", nil,
@@ -143,6 +148,9 @@ func (f *planFlags) apply(cfg *scenario.Config) error {
 	}
 	if f.insecure {
 		cfg.HTTP.InsecureSkipTLSVerify = true
+	}
+	if f.stopOnThreshold {
+		cfg.StopOnThresholdFailure = true
 	}
 	if f.timeout > 0 {
 		cfg.HTTP.Timeout = scenario.Duration(f.timeout)

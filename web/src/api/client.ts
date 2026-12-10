@@ -77,6 +77,8 @@ export interface ValidateSummary {
   pacingDefaulted: boolean;
   scenarios: ValidateScenario[];
   thresholds?: string[];
+  /** Whether an abortOnFail breach stops the run rather than only failing it. */
+  stopOnThresholdFailure?: boolean;
 }
 
 export interface ValidateResult {

@@ -130,6 +130,9 @@ export interface Draft {
 
   tags: Pair[];
   thresholds: Threshold[];
+  /** Whether a breached threshold marked abort stops the run. Off by default:
+   *  breaches fail the run without cutting it short. */
+  stopOnThresholdFailure: boolean;
   scenarios: Scenario[];
 }
 
@@ -247,6 +250,7 @@ export function newDraft(): Draft {
         tags: [],
       },
     ],
+    stopOnThresholdFailure: false,
     scenarios: [newScenario()],
   };
 }
@@ -283,6 +287,8 @@ export interface RawDraft {
     abortOnFail: boolean;
     tags: { key: string; value: string }[];
   }[];
+  /** Absent from older servers; treated as off. */
+  stopOnThresholdFailure?: boolean;
   scenarios: {
     name: string;
     weight: string;
@@ -311,6 +317,7 @@ export interface RawDraft {
 export function draftFromRaw(raw: RawDraft): Draft {
   return {
     ...raw,
+    stopOnThresholdFailure: raw.stopOnThresholdFailure ?? false,
     headers: raw.headers.map((pair) => ({ id: newId(), ...pair })),
     tags: raw.tags.map((pair) => ({ id: newId(), ...pair })),
     stages: raw.stages.map((stage) => ({ id: newId(), ...stage })),
@@ -541,6 +548,8 @@ export function toConfig(draft: Draft): YamlValue {
       abortOnFail: threshold.abortOnFail ? true : undefined,
       tags: pairsToMap(threshold.tags),
     })),
+    // Only when on, like the HTTP switches: off is the default.
+    stopOnThresholdFailure: draft.stopOnThresholdFailure ? true : undefined,
     scenarios: draft.scenarios.map((scenario) => ({
       name: text(scenario.name) ?? 'scenario',
       weight: toInt(scenario.weight),

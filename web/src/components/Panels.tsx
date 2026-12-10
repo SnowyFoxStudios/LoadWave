@@ -28,7 +28,41 @@ function formatActual(result: ThresholdResult): string {
   return formatMillis(result.actual);
 }
 
-export function Thresholds({ results }: { results: ThresholdResult[] }) {
+/** One line under the threshold list saying what a breach will do. */
+function StopPolicy({
+  results,
+  stopOnFailure,
+}: {
+  results: ThresholdResult[];
+  stopOnFailure: boolean;
+}) {
+  const aborting = results.filter((r) => r.abortOnFail).length;
+  let text: string;
+  if (!stopOnFailure) {
+    text = 'Breaches are reported and fail the run (exit 2), but never stop it.';
+  } else if (aborting === 0) {
+    text =
+      'Stop on threshold failure is on, but no threshold is marked abort, so the run will not stop early.';
+  } else {
+    text = `Stop on threshold failure is on: a breach of ${
+      aborting === 1 ? 'the threshold' : `any of the ${aborting} thresholds`
+    } marked abort stops the run.`;
+  }
+  return (
+    <p className="border-line text-ink-3 border-t px-4 py-2 text-xs" data-testid="stop-policy">
+      {text}
+    </p>
+  );
+}
+
+export function Thresholds({
+  results,
+  stopOnFailure = false,
+}: {
+  results: ThresholdResult[];
+  /** Whether a breached abortOnFail threshold stops the run. */
+  stopOnFailure?: boolean;
+}) {
   if (results.length === 0) {
     return (
       <Panel title="Thresholds">
@@ -64,7 +98,21 @@ export function Thresholds({ results }: { results: ThresholdResult[] }) {
             className="flex items-center justify-between gap-3 px-4 py-2.5"
           >
             <div className="min-w-0">
-              <p className="text-ink truncate font-mono text-xs">{result.description}</p>
+              <p className="text-ink truncate font-mono text-xs">
+                {result.description}
+                {result.abortOnFail ? (
+                  <span
+                    className="text-ink-3 ml-2 font-sans"
+                    title={
+                      stopOnFailure
+                        ? 'A breach stops the run.'
+                        : 'Marked abort, but stop on threshold failure is off, so a breach does not stop the run.'
+                    }
+                  >
+                    {stopOnFailure ? 'abort' : 'abort (off)'}
+                  </span>
+                ) : null}
+              </p>
               {!result.evaluated ? (
                 <p className="text-ink-3 mt-0.5 text-xs">
                   never measured — this metric has not been produced
@@ -85,6 +133,7 @@ export function Thresholds({ results }: { results: ThresholdResult[] }) {
           </li>
         ))}
       </ul>
+      <StopPolicy results={results} stopOnFailure={stopOnFailure} />
     </Panel>
   );
 }

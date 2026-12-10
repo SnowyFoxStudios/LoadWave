@@ -97,7 +97,9 @@ message Threshold {
   ThresholdStat stat = 2;
   ThresholdOp op = 3;
   double value = 4;
-  // Abort the run immediately on breach rather than only failing at the end.
+  // Stop the run on breach rather than only failing at the end. Honoured
+  // only when the plan's stop_on_threshold_failure is set; otherwise a
+  // breach is reported and the run carries on.
   bool abort_on_fail = 5;
   // Restricts the threshold to series whose labels carry every one of these
   // key/value pairs, e.g. {"name": "PATCH /docs/{id}"}. Empty evaluates the
@@ -133,4 +135,10 @@ message TestPlan {
   // inside config_yaml so that a plan assembled programmatically, with no
   // YAML behind it, can still hand its scenarios their settings.
   map<string, string> vars = 9;
+
+  // Whether a breached threshold marked abort_on_fail stops the run. Off by
+  // default: breaches are evaluated and reported (and the run exits 2), but
+  // the run is allowed to finish, so its results cover the whole profile.
+  // Thresholds without abort_on_fail never stop a run, whatever this says.
+  bool stop_on_threshold_failure = 10;
 }

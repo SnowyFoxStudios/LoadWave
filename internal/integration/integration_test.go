@@ -14,10 +14,13 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,6 +39,12 @@ func TestMain(m *testing.M) {
 	// always begin with a dash, so this cannot be confused with a real
 	// `go test` invocation.
 	if len(os.Args) > 1 && os.Args[1] == "worker" {
+		os.Exit(cli.Execute(loadwave.Default))
+	}
+	// `cli` makes this binary the whole LoadWave command line, so a test can
+	// run `loadwave run` exactly as a user would and read its exit code.
+	if len(os.Args) > 1 && os.Args[1] == "cli" {
+		os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
 		os.Exit(cli.Execute(loadwave.Default))
 	}
 	os.Exit(m.Run())
@@ -402,4 +411,202 @@ func keysOf(m map[string]bool) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// failingServer answers every request with a 500, so an error-rate threshold
+// breaches within the first second of a run.
+func failingServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "always broken", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// countEvents counts the run's events whose message contains substr.
+func countEvents(run *coordinator.Run, substr string) int {
+	n := 0
+	for _, event := range run.Events() {
+		if strings.Contains(event.Message, substr) {
+			n++
+		}
+	}
+	return n
+}
+
+// By default a breached abortOnFail threshold is reported, and fails the
+// run, but does not stop it: the results cover the whole profile.
+func TestAbortOnFailDoesNotStopTheRunByDefault(t *testing.T) {
+	server := failingServer(t)
+	cluster := startCluster(t, 1)
+
+	cfg := parseConfig(t, fmt.Sprintf(`
+name: breach-but-finish
+baseURL: %s
+load:
+  executor: constant-vus
+  vus: 2
+  duration: 4s
+  gracefulStop: 2s
+workersPerAgent: 1
+thresholds:
+  - { metric: http_req_failed, stat: rate, op: "<", value: 0.01, abortOnFail: true }
+scenarios:
+  - name: browse
+    steps:
+      - get: /
+        expect: [200]
+`, server.URL))
+	if cfg.StopOnThresholdFailure {
+		t.Fatal("stopOnThresholdFailure is on without being asked for")
+	}
+
+	run, err := cluster.coordinator.StartRun(cfg, "")
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	awaitRun(t, run, 45*time.Second)
+
+	summary := run.Summary("")
+	if summary.Phase != coordinator.PhaseCompleted {
+		t.Fatalf("phase = %s, want completed", summary.Phase)
+	}
+	if !run.Breached() {
+		t.Fatal("the threshold did not breach against a permanently failing server")
+	}
+	if summary.StopOnThresholdFailure {
+		t.Error("summary says the run stops on threshold failure")
+	}
+	if strings.Contains(summary.StopReason, "threshold") {
+		t.Errorf("run stopped for a threshold: %q", summary.StopReason)
+	}
+	if summary.ElapsedSec < 3.5 {
+		t.Errorf("run lasted %.1fs of its 4s; it was cut short", summary.ElapsedSec)
+	}
+	if n := countEvents(run, "stopping: threshold breached"); n != 0 {
+		t.Errorf("%d stop events for a threshold, want none", n)
+	}
+	if n := countEvents(run, "the run continues because stopOnThresholdFailure is off"); n != 1 {
+		t.Errorf("the continuing breach was announced %d times, want once", n)
+	}
+}
+
+// With stopOnThresholdFailure on, the same breach stops the run, and the stop
+// is recorded once rather than on every evaluation until the run ends.
+func TestStopOnThresholdFailureStopsTheRunOnce(t *testing.T) {
+	server := failingServer(t)
+	cluster := startCluster(t, 1)
+
+	cfg := parseConfig(t, fmt.Sprintf(`
+name: breach-and-stop
+baseURL: %s
+stopOnThresholdFailure: true
+load:
+  executor: constant-vus
+  vus: 2
+  duration: 10m
+  gracefulStop: 2s
+workersPerAgent: 1
+thresholds:
+  - { metric: http_req_failed, stat: rate, op: "<", value: 0.01, abortOnFail: true }
+  - { metric: http_req_duration, stat: p95, op: "<", value: 0.000001 }
+scenarios:
+  - name: browse
+    steps:
+      - get: /
+        expect: [200]
+`, server.URL))
+
+	run, err := cluster.coordinator.StartRun(cfg, "")
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	awaitRun(t, run, 45*time.Second)
+	// Leave several evaluation ticks after the stop, which is where the
+	// repeated message used to come from.
+	time.Sleep(2 * time.Second)
+
+	summary := run.Summary("")
+	if !summary.StopOnThresholdFailure {
+		t.Error("summary does not say the run stops on threshold failure")
+	}
+	if !run.Breached() {
+		t.Fatal("the threshold did not breach")
+	}
+	if summary.ElapsedSec > 60 {
+		t.Errorf("run lasted %.0fs of its 10m; the breach did not stop it", summary.ElapsedSec)
+	}
+	if n := countEvents(run, "stopping: threshold breached"); n != 1 {
+		t.Errorf("the stop was logged %d times, want once", n)
+	}
+	if n := countEvents(run, "threshold breached: http_req_failed"); n != 2 {
+		// One threshold event, plus the one stop event that quotes it.
+		t.Errorf("the breach was reported %d times, want 2 (breach + stop)", n)
+	}
+	if n := countEvents(run, "http_req_duration"); n != 0 {
+		t.Errorf("a threshold without abortOnFail produced %d events; it must not stop the run", n)
+	}
+}
+
+// The command line: without the flag a breached abortOnFail threshold exits 2
+// after the full duration; with it, the run stops early and still exits 2.
+func TestRunCommandStopOnThresholdFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the whole CLI twice")
+	}
+	server := failingServer(t)
+
+	path := filepath.Join(t.TempDir(), "breach.yaml")
+	config := fmt.Sprintf(`
+name: cli-breach
+baseURL: %s
+load:
+  executor: constant-vus
+  vus: 2
+  duration: %%s
+  gracefulStop: 2s
+workersPerAgent: 1
+thresholds:
+  - { metric: http_req_failed, stat: rate, op: "<", value: 0.01, abortOnFail: true }
+scenarios:
+  - name: browse
+    steps:
+      - get: /
+        expect: [200]
+`, server.URL)
+
+	run := func(duration string, args ...string) (int, time.Duration, string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(fmt.Sprintf(config, duration)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"cli", "run", path, "--quiet"}, args...)...)
+		started := time.Now()
+		out, err := cmd.CombinedOutput()
+		took := time.Since(started)
+		var exitErr *exec.ExitError
+		if err != nil && !errors.As(err, &exitErr) {
+			t.Fatalf("run: %v\n%s", err, out)
+		}
+		return cmd.ProcessState.ExitCode(), took, string(out)
+	}
+
+	code, took, out := run("5s")
+	if code != cli.ExitThresholdBreached {
+		t.Fatalf("default: exit %d, want %d\n%s", code, cli.ExitThresholdBreached, out)
+	}
+	if took < 5*time.Second {
+		t.Errorf("default: the run took %s, less than its 5s duration; a threshold stopped it", took)
+	}
+
+	code, took, out = run("10m", "--stop-on-threshold-failure")
+	if code != cli.ExitThresholdBreached {
+		t.Fatalf("--stop-on-threshold-failure: exit %d, want %d\n%s", code, cli.ExitThresholdBreached, out)
+	}
+	if took > time.Minute {
+		t.Errorf("--stop-on-threshold-failure: the run took %s; it was not stopped", took)
+	}
 }

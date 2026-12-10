@@ -81,6 +81,10 @@ export interface RunSummary {
   stopReason?: string;
   failure?: string;
   thresholdsBreached: boolean;
+  /** Whether a breached abortOnFail threshold stops this run. Off by default:
+   *  breaches are reported and fail the run, but it runs to the end. Absent
+   *  from older servers, which always stopped. */
+  stopOnThresholdFailure?: boolean;
   tags?: Record<string, string>;
   participants: Participant[];
   thresholds: ThresholdResult[];

@@ -551,9 +551,7 @@ func (c *Coordinator) tick(now time.Time) {
 	run.setThresholds(results)
 
 	if breach, abort := AbortRequested(results); abort && run.Active() {
-		reason := fmt.Sprintf("threshold breached: %s (actual %.4g)", breach.Description, breach.Actual)
-		c.record(run, Event{Level: "error", Source: "threshold", Message: reason})
-		_ = c.StopRun(run.id, true, reason)
+		c.handleAbortBreach(run, breach)
 	}
 
 	if run.Active() {
@@ -568,6 +566,41 @@ func (c *Coordinator) tick(now time.Time) {
 		Ticks:      c.ticksSince(run),
 		Thresholds: results,
 	})
+}
+
+// handleAbortBreach reacts to a breached threshold marked abortOnFail.
+//
+// Stopping is opt-in, through the plan's stop_on_threshold_failure. Without
+// it the breach is announced once and the run carries on: the threshold
+// still fails the run (exit 2), but the results cover the whole profile,
+// which is what most people running a load test want to look at afterwards.
+// Either way this acts once per run; the breach is re-evaluated every tick
+// and would otherwise repeat its event every second.
+func (c *Coordinator) handleAbortBreach(run *Run, breach ThresholdResult) {
+	described := fmt.Sprintf("threshold breached: %s (actual %.4g)", breach.Description, breach.Actual)
+
+	if !run.StopsOnThresholdFailure() {
+		if run.latchThresholdNoted() {
+			c.record(run, Event{
+				Level:  "warn",
+				Source: "threshold",
+				Message: described + "; the run continues because stopOnThresholdFailure is off " +
+					"(set it, or pass --stop-on-threshold-failure, to stop on abortOnFail breaches)",
+			})
+		}
+		return
+	}
+
+	if !run.latchThresholdStop() {
+		return
+	}
+	// An operator may already have asked the run to stop; the breach is
+	// still worth recording, but a second stop request is not.
+	c.record(run, Event{Level: "error", Source: "threshold", Message: described})
+	if run.Phase() == loadwavev1.RunPhase_RUN_PHASE_STOPPING {
+		return
+	}
+	_ = c.StopRun(run.id, true, described)
 }
 
 // checkCompletion finishes a run once every participating agent has reported a

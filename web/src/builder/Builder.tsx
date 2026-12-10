@@ -254,6 +254,16 @@ export function Builder({ draft, onChange }: { draft: Draft; onChange: (next: Dr
             ))}
           </ul>
         )}
+        <Toggle
+          label="Stop the run when an abort threshold fails"
+          checked={draft.stopOnThresholdFailure}
+          onChange={(stopOnThresholdFailure) => patch({ stopOnThresholdFailure })}
+          hint={
+            draft.stopOnThresholdFailure
+              ? 'On: a breach of a threshold marked abort stops the run. Others only fail it.'
+              : 'Off: breaches are reported and fail the run, but it always runs to the end, abort or not.'
+          }
+        />
         <p className="text-ink-3 text-xs">
           Durations are in milliseconds; rates are fractions of one. A breach exits 2.
         </p>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { toYaml } from '../lib/yaml';
 import {
+  draftFromRaw,
   findProblems,
   newDraft,
   newPair,
@@ -44,6 +45,27 @@ describe('threshold request scope', () => {
     expect(thresholdRequest(threshold)).toBe('GET /');
     const cleared = withThresholdRequest(threshold, '');
     expect(cleared.map((tag) => tag.key)).toEqual(['status']);
+  });
+});
+
+describe('stop on threshold failure', () => {
+  it('is off by default and left out of the file', () => {
+    const draft = newDraft();
+    expect(draft.stopOnThresholdFailure).toBe(false);
+    expect(toYaml(toConfig(draft))).not.toContain('stopOnThresholdFailure');
+  });
+
+  it('is written to the file when switched on', () => {
+    const draft = draftWith((d) => {
+      d.stopOnThresholdFailure = true;
+    });
+    expect(toYaml(toConfig(draft))).toContain('stopOnThresholdFailure: true');
+  });
+
+  it('reads as off from a server that does not send it', () => {
+    const { stopOnThresholdFailure: _dropped, ...raw } = newDraft();
+    void _dropped;
+    expect(draftFromRaw(raw).stopOnThresholdFailure).toBe(false);
   });
 });
 
