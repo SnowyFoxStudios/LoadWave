@@ -22,7 +22,8 @@ rates are fractions of one.
 | `iterations` | counter | Completed scenario iterations. |
 | `iteration_duration` | trend | One iteration, **excluding** think time. |
 | `iteration_failed` | rate | Share of iterations that returned an error. |
-| `vus` | gauge | Virtual users currently executing. |
+| `vus` | gauge | Virtual users currently executing. A user whose `OnVUStart` has not yet succeeded is not counted. |
+| `vu_start_failed` | counter | `OnVUStart` attempts that returned an error or panicked. The slot is retried with backoff (0.5 s doubling to 30 s) on a fresh VU, so a non-zero value means part of the run was below its target VU count. |
 | `checks` | rate | Share of checks that passed. |
 | `errors` | counter | Errors reported by scenarios. |
 | `ws_sessions` | counter | WebSocket connections opened through `vu.WS()`. |

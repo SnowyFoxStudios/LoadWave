@@ -14,7 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,6 +37,27 @@ const tickInterval = 100 * time.Millisecond
 // DefaultGracefulStop is how long in-flight iterations get to finish when a
 // run ends, if the plan does not say.
 const DefaultGracefulStop = 30 * time.Second
+
+// Backoff between attempts to start a virtual user whose OnVUStart failed.
+//
+// The usual cause is the system under test refusing logins — overloaded,
+// rate limiting, or not up yet — so hammering it in a tight loop would make
+// things worse and drown the real traffic in retries. The cap keeps a slot
+// from going quiet for so long that a recovered target is under-loaded for
+// minutes.
+const (
+	startRetryBase = 500 * time.Millisecond
+	startRetryMax  = 30 * time.Second
+)
+
+// startFailureReportInterval bounds how often start failures are reported as
+// events. Ten thousand VUs failing to log in must show up on the dashboard as
+// a handful of lines, not ten thousand.
+const startFailureReportInterval = 5 * time.Second
+
+// EventFunc forwards a notable event to the operator, typically to the
+// dashboard's event log.
+type EventFunc func(level slog.Level, message string, fields map[string]string)
 
 // Config is everything the engine needs to execute one node's share of a run.
 type Config struct {
@@ -72,6 +95,9 @@ type Config struct {
 	// Vars are the run's settings for Go scenarios. Every hook's context
 	// carries them (loadwave.VarsFrom), and every VU exposes them (VU.Var).
 	Vars loadwave.Vars
+	// Events receives notable events, such as virtual users failing to start.
+	// Nil drops them; they are still logged.
+	Events EventFunc
 }
 
 // group is the set of virtual users assigned to one scenario.
@@ -84,11 +110,21 @@ type group struct {
 	scenario loadwave.Scenario
 	weight   int
 	vus      []*vuHandle
+
+	// startFailures counts OnVUStart failures not yet reported as an event;
+	// lastStartErr is the most recent one, which is what the event quotes.
+	startFailures atomic.Uint64
+	lastStartErr  atomic.Pointer[string]
 }
 
 // vuHandle is the engine's grip on one running virtual user.
 type vuHandle struct {
 	id int64
+
+	// started is set once OnVUStart has succeeded. Until then the slot is
+	// reserved — so the pool does not start a second VU for it — but it is not
+	// generating load, and neither the vus gauge nor ActiveVUs counts it.
+	started atomic.Bool
 
 	// soft asks the user to stop once its current iteration finishes.
 	soft context.CancelFunc
@@ -118,6 +154,16 @@ type Engine struct {
 	// limiter throttles iteration starts across every VU on this node. Nil
 	// when the plan sets no arrival rate.
 	limiter *rate.Limiter
+
+	// retryBase and retryMax shape the backoff between start attempts. Fields
+	// rather than constants so tests do not have to wait real seconds.
+	retryBase time.Duration
+	retryMax  time.Duration
+
+	// lastStartReport is when start failures were last reported as an
+	// event. Touched only by the control loop and shutdown, which do not
+	// overlap.
+	lastStartReport time.Time
 
 	activeVUs  atomic.Int64
 	iterations atomic.Uint64
@@ -178,6 +224,9 @@ func New(cfg Config) (*Engine, error) {
 		graceful: graceful,
 		planTags: loadwave.LabelsFromMap(cfg.Plan.GetTags()),
 		stop:     make(chan stopRequest, 1),
+
+		retryBase: startRetryBase,
+		retryMax:  startRetryMax,
 	}
 	e.nextVUID.Store(cfg.VUIDBase)
 
@@ -229,7 +278,8 @@ func resolveScenarios(
 	return groups, weights, nil
 }
 
-// ActiveVUs reports how many virtual users are running right now.
+// ActiveVUs reports how many virtual users are running right now. A virtual
+// user still trying to get through OnVUStart is not counted.
 func (e *Engine) ActiveVUs() int { return int(e.activeVUs.Load()) }
 
 // Iterations reports how many iterations have completed on this node.
@@ -304,6 +354,8 @@ func (e *Engine) Run(ctx context.Context) error {
 
 	reason := e.control(hardCtx)
 	e.shutdown(hardCtx, hardCancel, reason)
+	// Failures from the last few seconds would otherwise never be reported.
+	e.reportStartFailures(true)
 
 	e.log.Info("run finished",
 		"reason", reason.reason,
@@ -392,6 +444,7 @@ func (e *Engine) control(ctx context.Context) stopRequest {
 
 			e.resize(ctx, executor.TargetAt(elapsed))
 			e.reportGauges()
+			e.reportStartFailures(false)
 		}
 	}
 }
@@ -421,15 +474,32 @@ func (e *Engine) resize(ctx context.Context, total int) {
 }
 
 // startVU launches one virtual user. Called with e.mu held.
+//
+// The slot is claimed immediately, but the user only counts as running once
+// its OnVUStart has succeeded; see runVU.
 func (e *Engine) startVU(ctx context.Context, g *group) {
 	id := e.nextVUID.Add(1) - 1
+	index := len(g.vus)
 
 	hardCtx, hardCancel := context.WithCancel(ctx)
 	softCtx, softCancel := context.WithCancel(hardCtx)
 
-	vu := loadwave.NewVU(loadwave.VUConfig{
+	handle := &vuHandle{id: id, soft: softCancel, hard: hardCancel}
+	g.vus = append(g.vus, handle)
+
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer hardCancel()
+		e.runVU(hardCtx, softCtx, handle, index, g)
+	}()
+}
+
+// newVU builds a fresh virtual user for a slot.
+func (e *Engine) newVU(id int64, index int, g *group) *loadwave.VU {
+	return loadwave.NewVU(loadwave.VUConfig{
 		ID:       id,
-		Index:    len(g.vus),
+		Index:    index,
 		Shard:    e.cfg.Shard,
 		Scenario: g.scenario.Name,
 		Recorder: e.cfg.Recorder.ForVU(id),
@@ -438,21 +508,128 @@ func (e *Engine) startVU(ctx context.Context, g *group) {
 		Tags:     e.planTags,
 		Vars:     e.cfg.Vars,
 	})
+}
 
-	handle := &vuHandle{id: id, soft: softCancel, hard: hardCancel}
-	g.vus = append(g.vus, handle)
+// runVU gets one slot's virtual user through OnVUStart, retrying with backoff
+// until it succeeds or the slot is retired, and then drives it.
+//
+// Giving up after one failed start used to leave the slot occupied by a user
+// that did nothing: the pool believed it was at target, the vus gauge counted
+// it, and the only trace was a log line — so a login endpoint that wobbled
+// during ramp-up quietly cost the test a share of its load for the whole run.
+//
+// Each attempt gets a fresh VU, and so a fresh cookie jar and connection
+// state: whatever a half-finished login left behind must not leak into the
+// next try.
+func (e *Engine) runVU(hardCtx, softCtx context.Context, h *vuHandle, index int, g *group) {
+	sc := g.scenario
+	for attempt := 0; ; attempt++ {
+		vu := e.newVU(h.id, index, g)
 
-	e.wg.Add(1)
-	e.activeVUs.Add(1)
+		err := e.startHook(hardCtx, vu, sc)
+		if err == nil {
+			h.started.Store(true)
+			e.activeVUs.Add(1)
+			e.driveVU(hardCtx, softCtx, vu, sc)
+			e.activeVUs.Add(-1)
+			_ = vu.Close()
+			return
+		}
+		_ = vu.Close()
 
-	go func() {
-		defer e.wg.Done()
-		defer e.activeVUs.Add(-1)
-		defer hardCancel()
-		defer func() { _ = vu.Close() }()
+		// A start cut short because the run is ending is not a failure of
+		// the system under test, and must not be counted as one.
+		if softCtx.Err() != nil {
+			return
+		}
 
-		e.driveVU(hardCtx, softCtx, vu, g.scenario)
-	}()
+		wait := e.startBackoff(attempt)
+		e.recordStartFailure(g, h.id, attempt, wait, err)
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-softCtx.Done():
+			timer.Stop()
+			return
+		}
+	}
+}
+
+// startHook runs the scenario's OnVUStart, if it has one.
+func (e *Engine) startHook(ctx context.Context, vu *loadwave.VU, sc loadwave.Scenario) error {
+	if sc.OnVUStart == nil {
+		return nil
+	}
+	return e.guard(sc.Name, vu, "OnVUStart", func() error {
+		return sc.OnVUStart(ctx, vu)
+	})
+}
+
+// startBackoff is how long to wait before start attempt number attempt+1:
+// exponential from retryBase, capped at retryMax, with full jitter in the
+// upper half so that a whole ramp's worth of users failing together does not
+// retry in lockstep and fail together again.
+func (e *Engine) startBackoff(attempt int) time.Duration {
+	d := e.retryMax
+	if attempt < 30 {
+		d = min(e.retryBase<<attempt, e.retryMax)
+	}
+	if d <= 1 {
+		return d
+	}
+	half := d / 2
+	return half + rand.N(half)
+}
+
+// recordStartFailure accounts for one failed OnVUStart: a metric, so the
+// failure is visible in every view and can carry a threshold, and a pending
+// count for the next start-failure event.
+func (e *Engine) recordStartFailure(g *group, vuID int64, attempt int, wait time.Duration, err error) {
+	labels := e.planTags.With(loadwave.LabelScenario, g.scenario.Name)
+	e.cfg.Recorder.ForVU(vuID).Count(loadwave.MetricVUStartFailed, labels, 1)
+
+	msg := err.Error()
+	g.lastStartErr.Store(&msg)
+	g.startFailures.Add(1)
+
+	e.log.Warn("virtual user failed to start; retrying",
+		"scenario", g.scenario.Name, "vu", vuID, "attempt", attempt+1,
+		"retryIn", wait.Round(time.Millisecond), "error", err)
+}
+
+// reportStartFailures turns pending start failures into one event per
+// scenario, at most once per startFailureReportInterval unless forced.
+func (e *Engine) reportStartFailures(force bool) {
+	if !force && time.Since(e.lastStartReport) < startFailureReportInterval {
+		return
+	}
+	reported := false
+	for _, g := range e.groups {
+		n := g.startFailures.Swap(0)
+		if n == 0 {
+			continue
+		}
+		reported = true
+
+		lastErr := ""
+		if p := g.lastStartErr.Load(); p != nil {
+			lastErr = *p
+		}
+		if e.cfg.Events != nil {
+			e.cfg.Events(slog.LevelWarn,
+				fmt.Sprintf("%d virtual user start(s) failed in scenario %q; retrying with backoff: %s",
+					n, g.scenario.Name, lastErr),
+				map[string]string{
+					"scenario": g.scenario.Name,
+					"failures": strconv.FormatUint(n, 10),
+					"error":    lastErr,
+				})
+		}
+	}
+	if reported {
+		e.lastStartReport = time.Now()
+	}
 }
 
 // retireVU asks a virtual user to stop, then guarantees it does.
@@ -466,18 +643,9 @@ func (e *Engine) retireVU(h *vuHandle) {
 	time.AfterFunc(e.graceful, h.hard)
 }
 
-// driveVU runs one virtual user's whole life: start hook, iteration loop,
-// stop hook.
+// driveVU runs a started virtual user: the iteration loop, then its stop
+// hook. OnVUStart has already succeeded by the time it is called.
 func (e *Engine) driveVU(hardCtx, softCtx context.Context, vu *loadwave.VU, sc loadwave.Scenario) {
-	if sc.OnVUStart != nil {
-		if err := e.guard(sc.Name, vu, "OnVUStart", func() error {
-			return sc.OnVUStart(hardCtx, vu)
-		}); err != nil {
-			e.log.Error("virtual user failed to start", "scenario", sc.Name, "vu", vu.ID(), "error", err)
-			return
-		}
-	}
-
 	if sc.OnVUStop != nil {
 		defer func() {
 			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(hardCtx), e.graceful)
@@ -541,13 +709,23 @@ func (e *Engine) guard(scenario string, vu *loadwave.VU, hook string, fn func() 
 }
 
 // reportGauges publishes the current VU count per scenario.
+//
+// Only users that got through OnVUStart count: a slot still retrying its
+// start generates no load, and a gauge that included it would hide exactly
+// the shortfall an operator needs to see.
 func (e *Engine) reportGauges() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	for _, g := range e.groups {
+		running := 0
+		for _, h := range g.vus {
+			if h.started.Load() {
+				running++
+			}
+		}
 		labels := e.planTags.With(loadwave.LabelScenario, g.scenario.Name)
-		e.cfg.Recorder.Gauge(loadwave.MetricVUs, labels, float64(len(g.vus)))
+		e.cfg.Recorder.Gauge(loadwave.MetricVUs, labels, float64(running))
 	}
 }
 
