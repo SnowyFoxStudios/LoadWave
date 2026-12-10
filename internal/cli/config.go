@@ -34,6 +34,7 @@ type planFlags struct {
 	workers    int
 	gracefulSt time.Duration
 	tags       []string
+	vars       []string
 	scenarios  []string
 	thresholds []string
 	insecure   bool
@@ -64,6 +65,10 @@ func (f *planFlags) register(flags *pflag.FlagSet) {
 		"how long in-flight iterations may take to finish when stopping")
 	flags.StringSliceVar(&f.tags, "tag", nil,
 		"tag applied to every metric, as key=value (repeatable)")
+	// StringArray, not StringSlice: a slice flag splits on commas, and a
+	// setting's value — a list of ids, a JSON fragment — may well hold one.
+	flags.StringArrayVar(&f.vars, "var", nil,
+		"setting for the scenarios, as name=value; overrides the file's vars (repeatable)")
 	flags.StringSliceVar(&f.scenarios, "scenario", nil,
 		"scenario to run, as name or name=weight (repeatable; default: all)")
 	flags.StringSliceVar(&f.thresholds, "threshold", nil,
@@ -179,10 +184,45 @@ func (f *planFlags) apply(cfg *scenario.Config) error {
 		cfg.HTTP.Headers[key] = value
 	}
 
+	if err := f.applyVars(cfg); err != nil {
+		return err
+	}
 	if err := f.applyScenarios(cfg); err != nil {
 		return err
 	}
 	return f.applyThresholds(cfg)
+}
+
+// applyVars overlays --var settings.
+//
+// The command line is the most specific thing an operator can say, so a
+// --var wins everywhere: over the file's top-level vars, and over a
+// declarative scenario's own vars of the same name, which would otherwise
+// shadow it for that scenario and leave the flag silently ignored.
+func (f *planFlags) applyVars(cfg *scenario.Config) error {
+	for _, raw := range f.vars {
+		// Not splitPair: that trims the value, and leading or trailing
+		// spaces in a setting may be exactly what was asked for.
+		name, value, ok := strings.Cut(raw, "=")
+		if !ok {
+			return failf("--var %q: expected name=value", raw)
+		}
+		name = strings.TrimSpace(name)
+		if err := scenario.ValidateVarName(name); err != nil {
+			return failf("--var %q: %v", raw, err)
+		}
+
+		if cfg.Vars == nil {
+			cfg.Vars = map[string]string{}
+		}
+		cfg.Vars[name] = value
+		for i := range cfg.Scenarios {
+			if _, ok := cfg.Scenarios[i].Vars[name]; ok {
+				cfg.Scenarios[i].Vars[name] = value
+			}
+		}
+	}
+	return nil
 }
 
 // applyScenarios replaces the configuration's scenario selection.

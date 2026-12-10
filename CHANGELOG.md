@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   messages sent and received, and session duration p95, per connection name.
   The snapshot JSON carries them as `webSockets`; they are kept out of the
   HTTP request table, where they could only show as empty rows.
+- Settings for Go scenarios: a top-level `vars:` map in the configuration,
+  overridable with `--var name=value`, shipped to every worker with the plan
+  (`TestPlan.vars`). Scenarios read them with `VU.Var`, `VU.LookupVar` and
+  `VU.Vars`, and from `Setup`/`Teardown` with `loadwave.VarsFrom(ctx)`;
+  declarative steps see them as `${name}` placeholders, under the scenario's
+  own `vars`.
 - Cardinality limits on every tier, with dropped samples surfaced in the report
   rather than silently understating the results.
 

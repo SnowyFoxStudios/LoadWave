@@ -5,6 +5,8 @@ package cli
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"text/tabwriter"
 
@@ -99,6 +101,16 @@ out a real run to discover it.`,
 					fmt.Fprintf(out, " — %s", sc.Description)
 				}
 				fmt.Fprintln(out)
+			}
+
+			// Listed so that the effect of a --var can be checked before a
+			// run rather than discovered from its results.
+			if len(cfg.Vars) > 0 {
+				varNames := slices.Sorted(maps.Keys(cfg.Vars))
+				fmt.Fprintf(out, "\n  vars (%d):\n", len(varNames))
+				for _, name := range varNames {
+					fmt.Fprintf(out, "    - %s = %q\n", name, cfg.Vars[name])
+				}
 			}
 
 			if len(cfg.Thresholds) > 0 {
