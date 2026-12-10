@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -102,7 +103,16 @@ type workerProc struct {
 	cmd     *exec.Cmd
 	started time.Time
 	exited  chan struct{}
+
+	// stdin is the write end of the worker's standard input. Closing it is
+	// the stop request that works on every platform; see terminateWorkers.
+	stdin io.WriteCloser
 }
+
+// WorkerStopFlag is passed to every spawned worker. It tells the worker that
+// its standard input is a pipe held by the agent, and that end-of-file on it
+// means "shut down gracefully".
+const WorkerStopFlag = "--stop-on-stdin-eof"
 
 // workerUsage is a worker's most recently reported resource usage.
 type workerUsage struct {
@@ -502,6 +512,7 @@ func (a *Agent) spawnWorker(runID string, index int) error {
 		"worker",
 		"--agent-socket", a.socketPath,
 		"--node-id", id,
+		WorkerStopFlag,
 	}, a.cfg.WorkerArgs...)
 
 	// Deliberately not CommandContext: worker lifetime is managed explicitly
@@ -516,7 +527,18 @@ func (a *Agent) spawnWorker(runID string, index int) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
+	// The agent keeps the write end of the worker's stdin and closes it to
+	// stop the worker. That is the one stop request Windows can deliver to a
+	// child process — it has no SIGINT for them — and it also covers the
+	// agent dying without cleaning up: the pipe closes with it, and the
+	// worker exits instead of lingering as an orphan.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("create worker stdin pipe: %w", err)
+	}
+
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
 		return err
 	}
 
@@ -526,6 +548,7 @@ func (a *Agent) spawnWorker(runID string, index int) error {
 		cmd:     cmd,
 		started: time.Now(),
 		exited:  make(chan struct{}),
+		stdin:   stdin,
 	}
 
 	a.mu.Lock()
@@ -582,12 +605,7 @@ func (a *Agent) terminateWorkers() {
 	a.mu.Unlock()
 
 	for _, proc := range procs {
-		if proc.cmd.Process == nil {
-			continue
-		}
-		if err := proc.cmd.Process.Signal(os.Interrupt); err != nil {
-			a.log.Warn("could not interrupt worker", "worker", proc.id, "error", err)
-		}
+		requestWorkerStop(proc, a.log)
 	}
 
 	for _, proc := range procs {
@@ -600,6 +618,27 @@ func (a *Agent) terminateWorkers() {
 			}
 			<-proc.exited
 		}
+	}
+}
+
+// requestWorkerStop asks one worker process to exit gracefully.
+//
+// Closing its stdin works everywhere. Unix additionally gets SIGINT, as it
+// always has, so a worker started by an older agent binary — or one whose
+// stdin is not ours — still stops. Windows is spared the signal: it cannot
+// deliver os.Interrupt to a child, and trying only produced a warning on
+// every run followed by the full workerStopTimeout before a kill.
+func requestWorkerStop(proc *workerProc, log *slog.Logger) {
+	if proc.stdin != nil {
+		if err := proc.stdin.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			log.Debug("could not close worker stdin", "worker", proc.id, "error", err)
+		}
+	}
+	if runtime.GOOS == "windows" || proc.cmd.Process == nil {
+		return
+	}
+	if err := proc.cmd.Process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		log.Warn("could not interrupt worker", "worker", proc.id, "error", err)
 	}
 }
 

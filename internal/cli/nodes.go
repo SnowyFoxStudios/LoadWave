@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -231,9 +232,10 @@ func parseLabels(raw []string) (map[string]string, error) {
 
 func newWorkerCommand(opts *options) *cobra.Command {
 	var (
-		socket string
-		nodeID string
-		maxVUs int
+		socket    string
+		nodeID    string
+		maxVUs    int
+		stopOnEOF bool
 	)
 
 	cmd := &cobra.Command{
@@ -267,7 +269,18 @@ drives that share's virtual users.`,
 				return failf("%v", err)
 			}
 
-			if err := node.Run(cmd.Context()); err != nil {
+			ctx := cmd.Context()
+			if stopOnEOF {
+				// The agent holds our stdin and closes it to stop us; see
+				// worker.CancelOnEOF. Gated on a flag because a worker run by
+				// hand may have a terminal, or /dev/null, on stdin.
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				go worker.CancelOnEOF(os.Stdin, cancel)
+			}
+
+			if err := node.Run(ctx); err != nil {
 				return failf("worker stopped: %v", err)
 			}
 			return nil
@@ -277,6 +290,8 @@ drives that share's virtual users.`,
 	cmd.Flags().StringVar(&socket, "agent-socket", "", "path to the agent's control socket")
 	cmd.Flags().StringVar(&nodeID, "node-id", "", "identifier assigned by the agent")
 	cmd.Flags().IntVar(&maxVUs, "max-vus", 0, "virtual user ceiling for this process")
+	cmd.Flags().BoolVar(&stopOnEOF, "stop-on-stdin-eof", false,
+		"shut down gracefully when stdin is closed (how an agent stops its workers)")
 
 	return cmd
 }

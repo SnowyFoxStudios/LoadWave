@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"runtime"
@@ -441,6 +442,17 @@ func logLevel(level slog.Level) loadwavev1.LogLevel {
 	default:
 		return loadwavev1.LogLevel_LOG_LEVEL_DEBUG
 	}
+}
+
+// CancelOnEOF calls cancel once r reaches end-of-file or fails.
+//
+// An agent stops its workers by closing their standard input, because that is
+// the one request Windows can deliver to a child process. Reading to EOF also
+// catches the agent dying: its end of the pipe closes with it. Whatever is
+// written is ignored; only the close carries meaning.
+func CancelOnEOF(r io.Reader, cancel context.CancelFunc) {
+	_, _ = io.Copy(io.Discard, r)
+	cancel()
 }
 
 // LogEvent forwards a notable event to the agent, and on to the dashboard.
