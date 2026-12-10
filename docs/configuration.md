@@ -395,6 +395,7 @@ thresholds:
 | `op` | `<`, `<=`, `>`, `>=`. |
 | `value` | Milliseconds for durations; a fraction of one for rates. |
 | `abortOnFail` | Stop the run immediately on breach rather than only failing at the end. |
+| `tags` | Optional. Only series carrying every one of these tags count, e.g. `{ name: "GET /" }`. |
 
 Thresholds are evaluated against **whole-run** aggregates, because that is the
 question a CI gate is asking. A breach **latches**: a p95 that recovers by the
@@ -404,6 +405,38 @@ would let a real regression through.
 A threshold on a metric that was never produced is reported as **not
 measured**, not as a pass. "We never measured it" and "it was fine" are very
 different answers to hand back to a pipeline.
+
+### Scoping a threshold to one request
+
+A threshold covers every series of its metric unless it has `tags`. With them,
+only the series whose labels carry **every** listed tag are folded together,
+so one slow endpoint can have its own budget without loosening everyone
+else's:
+
+```yaml
+thresholds:
+  - { metric: http_req_duration, stat: p95, op: "<", value: 500 }
+  - metric: http_req_duration
+    stat: p95
+    op: "<"
+    value: 300
+    tags: { name: "PATCH /docs/{id}" }
+  - { metric: http_req_failed, stat: rate, op: "<", value: 0.05, tags: { name: "POST /login" } }
+```
+
+Any label a series carries can be selected on — `name` (the request name,
+the most common choice), `method`, `status`, `scenario`, or a tag of your
+own. The selected series are merged the same way the unscoped figure is:
+counts add up, means are re-weighted, and percentiles come from the merged
+histograms, never from averaging each series' own p95.
+
+A selector that matches no series is reported as **not measured**, like a
+metric that was never produced. That usually means the request name in the
+selector does not match the one the scenario records — compare it with the
+names in the report's request table. Tag names and values must not be empty.
+
+The threshold's display name in the report, the dashboard and the event log
+carries the selector: `http_req_duration{name:PATCH /docs/{id}} p95 < 300`.
 
 `abortOnFail` is for conditions where finishing teaches you nothing — an error
 rate of 25% means the environment is broken, not slow.
@@ -448,6 +481,18 @@ loadwave run test.yaml --between-requests 200ms-1s
 `--stages` takes `duration:target` pairs: `--stages 30s:100,5m:100,30s:0`.
 
 `--threshold` takes `metric:stat<value`: `--threshold 'http_req_duration:p95<500'`.
+To scope it, put a tag selector after the metric, as `key:value` pairs
+separated by commas:
+
+```sh
+loadwave run test.yaml --threshold 'http_req_duration{name:PATCH /docs/{id}}:p95<300'
+loadwave run test.yaml --threshold 'http_req_failed{name:POST /login,status:500}:rate<0.01'
+```
+
+The selector ends at the last `}` before `:stat`, so braces inside a request
+name such as `/docs/{id}` need no escaping. A comma inside the selector
+separates tags; a comma outside it still separates thresholds. A tag value
+that itself contains a comma can only be written in the YAML form.
 
 ---
 

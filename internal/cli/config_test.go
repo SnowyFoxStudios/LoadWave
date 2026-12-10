@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -72,5 +73,109 @@ func TestVarFlagRejectsMalformedSettings(t *testing.T) {
 		if err := f.apply(&scenario.Config{}); err == nil {
 			t.Errorf("--var %q was accepted", raw)
 		}
+	}
+}
+
+func TestParseThreshold(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		spec string
+		want scenario.Threshold
+	}{
+		{
+			spec: "http_req_duration:p95<500",
+			want: scenario.Threshold{Metric: "http_req_duration", Stat: "p95", Op: "<", Value: 500},
+		},
+		{
+			spec: "http_req_failed:rate<=0.01",
+			want: scenario.Threshold{Metric: "http_req_failed", Stat: "rate", Op: "<=", Value: 0.01},
+		},
+		{
+			// Braces inside the request name must not end the selector.
+			spec: "http_req_duration{name:PATCH /docs/{id}}:p95<300",
+			want: scenario.Threshold{
+				Metric: "http_req_duration", Stat: "p95", Op: "<", Value: 300,
+				Tags: map[string]string{"name": "PATCH /docs/{id}"},
+			},
+		},
+		{
+			spec: "http_req_duration{name:GET /a/{x}/b/{y}, status:200}:p99 >= 1.5",
+			want: scenario.Threshold{
+				Metric: "http_req_duration", Stat: "p99", Op: ">=", Value: 1.5,
+				Tags: map[string]string{"name": "GET /a/{x}/b/{y}", "status": "200"},
+			},
+		},
+		{
+			// A colon inside a tag value belongs to the value.
+			spec: "http_reqs{name:GET https://api/x}:count>10",
+			want: scenario.Threshold{
+				Metric: "http_reqs", Stat: "count", Op: ">", Value: 10,
+				Tags: map[string]string{"name": "GET https://api/x"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.spec, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseThreshold(tc.spec)
+			if err != nil {
+				t.Fatalf("parseThreshold: %v", err)
+			}
+			if got.Metric != tc.want.Metric || got.Stat != tc.want.Stat || got.Op != tc.want.Op ||
+				got.Value != tc.want.Value || !maps.Equal(got.Tags, tc.want.Tags) {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseThresholdRejectsMalformedSelectors(t *testing.T) {
+	t.Parallel()
+
+	for _, spec := range []string{
+		"http_req_duration",                        // no stat at all
+		"http_req_duration{name:GET /:p95<300",     // unclosed selector
+		"http_req_duration{name:GET /}p95<300",     // no colon after the selector
+		"http_req_duration{}:p95<300",              // empty selector
+		"http_req_duration{name}:p95<300",          // tag without a value
+		"http_req_duration{name:}:p95<300",         // empty value
+		"http_req_duration{:GET /}:p95<300",        // empty name
+		"http_req_duration{name:a,name:b}:p95<300", // duplicate tag
+		"{name:GET /}:p95<300",                     // no metric
+		"http_req_duration{name:GET /}:p95~300",    // no operator
+		"http_req_duration{name:GET /}:p95<fast",   // not a number
+	} {
+		t.Run(spec, func(t *testing.T) {
+			t.Parallel()
+			if got, err := parseThreshold(spec); err == nil {
+				t.Fatalf("accepted as %+v", got)
+			}
+		})
+	}
+}
+
+// One --threshold flag may still carry several thresholds separated by
+// commas, but a comma inside a selector belongs to the selector.
+func TestApplyThresholdsSplitsOnlyOutsideSelectors(t *testing.T) {
+	t.Parallel()
+
+	f := &planFlags{thresholds: []string{
+		"http_req_duration{name:GET /,status:200}:p95<300,http_req_failed:rate<0.01",
+		"http_reqs:count>1",
+	}}
+	cfg := &scenario.Config{}
+	if err := f.applyThresholds(cfg); err != nil {
+		t.Fatalf("applyThresholds: %v", err)
+	}
+	if len(cfg.Thresholds) != 3 {
+		t.Fatalf("got %d thresholds: %+v", len(cfg.Thresholds), cfg.Thresholds)
+	}
+	if want := map[string]string{"name": "GET /", "status": "200"}; !maps.Equal(cfg.Thresholds[0].Tags, want) {
+		t.Errorf("selector = %v, want %v", cfg.Thresholds[0].Tags, want)
+	}
+	if cfg.Thresholds[1].Metric != "http_req_failed" || cfg.Thresholds[2].Metric != "http_reqs" {
+		t.Errorf("thresholds = %+v", cfg.Thresholds)
 	}
 }

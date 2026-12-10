@@ -116,7 +116,7 @@ out a real run to discover it.`,
 			if len(cfg.Thresholds) > 0 {
 				fmt.Fprintf(out, "\n  thresholds (%d):\n", len(cfg.Thresholds))
 				for _, t := range cfg.Thresholds {
-					fmt.Fprintf(out, "    - %s %s %s %g\n", t.Metric, t.Stat, t.Op, t.Value)
+					fmt.Fprintf(out, "    - %s\n", t)
 				}
 			}
 			fmt.Fprintln(out)

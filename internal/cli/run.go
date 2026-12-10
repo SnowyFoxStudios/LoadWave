@@ -58,7 +58,10 @@ Add --ui to serve the live dashboard alongside the run.`,
   loadwave run --url https://example.com --vus 50 --duration 30s
 
   # Ramp up, watch it live, fail the build if the p95 exceeds 500ms
-  loadwave run test.yaml --ui --threshold 'http_req_duration:p95<500'`,
+  loadwave run test.yaml --ui --threshold 'http_req_duration:p95<500'
+
+  # Hold one request to a tighter budget than the rest
+  loadwave run test.yaml --threshold 'http_req_duration{name:PATCH /docs/{id}}:p95<300'`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := ""

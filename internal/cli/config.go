@@ -71,8 +71,9 @@ func (f *planFlags) register(flags *pflag.FlagSet) {
 		"setting for the scenarios, as name=value; overrides the file's vars (repeatable)")
 	flags.StringSliceVar(&f.scenarios, "scenario", nil,
 		"scenario to run, as name or name=weight (repeatable; default: all)")
-	flags.StringSliceVar(&f.thresholds, "threshold", nil,
-		"pass/fail assertion, e.g. http_req_duration:p95<500 (repeatable)")
+	flags.StringArrayVar(&f.thresholds, "threshold", nil,
+		"pass/fail assertion, e.g. http_req_duration:p95<500, or scoped to one request\n"+
+			"with a tag selector: 'http_req_duration{name:GET /api/{id}}:p95<300' (repeatable)")
 	flags.BoolVar(&f.insecure, "insecure", false,
 		"skip TLS certificate verification")
 	flags.StringSliceVarP(&f.headers, "header", "H", nil,
@@ -269,12 +270,21 @@ func (f *planFlags) applyScenarios(cfg *scenario.Config) error {
 
 // applyThresholds appends command-line thresholds.
 func (f *planFlags) applyThresholds(cfg *scenario.Config) error {
-	for _, raw := range f.thresholds {
-		threshold, err := parseThreshold(raw)
-		if err != nil {
-			return failf("--threshold %q: %v", raw, err)
+	for _, flag := range f.thresholds {
+		// The flag is read as an array, not pflag's comma-split slice, so
+		// that a comma inside a tag selector is not taken as the boundary
+		// between two thresholds. Commas outside braces still separate
+		// thresholds, as they always have.
+		for _, raw := range splitOutsideBraces(flag, ',') {
+			if strings.TrimSpace(raw) == "" {
+				continue
+			}
+			threshold, err := parseThreshold(raw)
+			if err != nil {
+				return failf("--threshold %q: %v", raw, err)
+			}
+			cfg.Thresholds = append(cfg.Thresholds, threshold)
 		}
-		cfg.Thresholds = append(cfg.Thresholds, threshold)
 	}
 	return nil
 }
@@ -325,15 +335,17 @@ func parseStages(spec string) ([]scenario.StageConfig, error) {
 // "<" with a stray equals sign in the value.
 var thresholdOperators = []string{"<=", ">=", "<", ">"}
 
-// parseThreshold reads "http_req_duration:p95<500" or "http_req_failed:rate<0.01".
+// parseThreshold reads "http_req_duration:p95<500" or "http_req_failed:rate<0.01",
+// optionally scoped to the series carrying given tags:
+// "http_req_duration{name:PATCH /docs/{id},method:PATCH}:p95<300".
 func parseThreshold(spec string) (scenario.Threshold, error) {
-	metric, rest, ok := strings.Cut(spec, ":")
-	if !ok {
-		return scenario.Threshold{}, errors.New("expected metric:stat<value, e.g. http_req_duration:p95<500")
+	target, rest, err := splitThresholdTarget(spec)
+	if err != nil {
+		return scenario.Threshold{}, err
 	}
-	metric = strings.TrimSpace(metric)
-	if metric == "" {
-		return scenario.Threshold{}, errors.New("metric name is empty")
+	metric, tags, err := parseThresholdTarget(target)
+	if err != nil {
+		return scenario.Threshold{}, err
 	}
 
 	for _, op := range thresholdOperators {
@@ -350,10 +362,107 @@ func parseThreshold(spec string) (scenario.Threshold, error) {
 			Stat:   strings.TrimSpace(stat),
 			Op:     op,
 			Value:  value,
+			Tags:   tags,
 		}, nil
 	}
 
 	return scenario.Threshold{}, errors.New("no comparison found; use one of <, <=, > or >=")
+}
+
+// thresholdUsage is repeated in every shape error, because the selector
+// syntax is the part people get wrong.
+const thresholdUsage = "expected metric:stat<value or metric{tag:value}:stat<value, " +
+	"e.g. http_req_duration:p95<500 or http_req_duration{name:GET /api}:p95<500"
+
+// splitThresholdTarget separates "metric{selector}" from "stat<value".
+//
+// The selector's closing brace is the last "}" in the spec, not the first:
+// request names are routinely templated paths like "/docs/{id}", and their
+// braces sit inside the selector. Nothing after the selector — a stat name,
+// an operator, a number — can contain a brace, so the last one is always
+// the selector's own.
+func splitThresholdTarget(spec string) (string, string, error) {
+	open := strings.IndexByte(spec, '{')
+	colon := strings.IndexByte(spec, ':')
+	if open < 0 || (colon >= 0 && colon < open) {
+		// No selector: the first colon separates metric from stat.
+		target, rest, ok := strings.Cut(spec, ":")
+		if !ok {
+			return "", "", errors.New(thresholdUsage)
+		}
+		return target, rest, nil
+	}
+
+	end := strings.LastIndexByte(spec, '}')
+	if end < open {
+		return "", "", errors.New("tag selector is missing its closing }; " + thresholdUsage)
+	}
+	rest, ok := strings.CutPrefix(spec[end+1:], ":")
+	if !ok {
+		return "", "", errors.New("expected :stat after the tag selector; " + thresholdUsage)
+	}
+	return spec[:end+1], rest, nil
+}
+
+// parseThresholdTarget reads "metric" or "metric{key:value,key:value}".
+func parseThresholdTarget(target string) (string, map[string]string, error) {
+	metric, selector, scoped := strings.Cut(target, "{")
+	metric = strings.TrimSpace(metric)
+	if metric == "" {
+		return "", nil, errors.New("metric name is empty")
+	}
+	if !scoped {
+		return metric, nil, nil
+	}
+
+	body := strings.TrimSuffix(selector, "}")
+	if strings.TrimSpace(body) == "" {
+		return "", nil, errors.New("tag selector is empty; drop the braces or name a tag, e.g. {name:GET /api}")
+	}
+
+	tags := make(map[string]string)
+	for _, pair := range splitOutsideBraces(body, ',') {
+		key, value, ok := strings.Cut(pair, ":")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		switch {
+		case !ok:
+			return "", nil, fmt.Errorf("tag %q has no value; write it as key:value", strings.TrimSpace(pair))
+		case key == "":
+			return "", nil, fmt.Errorf("tag %q has an empty name", strings.TrimSpace(pair))
+		case value == "":
+			return "", nil, fmt.Errorf("tag %q has an empty value", key)
+		}
+		if _, dup := tags[key]; dup {
+			return "", nil, fmt.Errorf("tag %q is given twice", key)
+		}
+		tags[key] = value
+	}
+	return metric, tags, nil
+}
+
+// splitOutsideBraces splits s on sep, ignoring separators nested inside
+// braces. That keeps "name:GET /a/{x,y}" in one piece, and lets a single
+// --threshold flag still carry several comma-separated thresholds whose
+// selectors contain commas of their own.
+func splitOutsideBraces(s string, sep byte) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := range len(s) {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+		case sep:
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
 }
 
 // splitPair splits "key<sep>value", trimming both halves.

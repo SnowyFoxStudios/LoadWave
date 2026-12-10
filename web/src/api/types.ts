@@ -43,6 +43,8 @@ export interface ThresholdResult {
   stat: string;
   op: string;
   value: number;
+  /** Series selector, when the threshold is scoped to one request or tag. */
+  tags?: Record<string, string>;
   actual: number;
   /** False when the metric was never observed — distinct from a pass. */
   evaluated: boolean;

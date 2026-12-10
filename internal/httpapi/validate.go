@@ -4,7 +4,6 @@
 package httpapi
 
 import (
-	"fmt"
 	"net/http"
 
 	"github.com/SnowyFoxStudios/LoadWave/internal/engine"
@@ -149,8 +148,7 @@ func (s *Server) validateConfig(body []byte) ValidateResult {
 	}
 
 	for _, t := range cfg.Thresholds {
-		summary.Thresholds = append(summary.Thresholds,
-			fmt.Sprintf("%s %s %s %g", t.Metric, t.Stat, t.Op, t.Value))
+		summary.Thresholds = append(summary.Thresholds, t.String())
 	}
 
 	return ValidateResult{Valid: true, Summary: summary}

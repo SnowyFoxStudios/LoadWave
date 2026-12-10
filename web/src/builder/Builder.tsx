@@ -10,6 +10,8 @@ import {
   newStage,
   newStep,
   newThreshold,
+  thresholdRequest,
+  withThresholdRequest,
   type BodyKind,
   type Draft,
   type Executor,
@@ -618,6 +620,13 @@ function ThresholdEditor({
         onChange={(value) => onChange({ value })}
         placeholder="500"
         className="w-24"
+      />
+      <TextField
+        label={index === 0 ? 'For request' : ''}
+        value={thresholdRequest(threshold)}
+        onChange={(request) => onChange({ tags: withThresholdRequest(threshold, request) })}
+        placeholder="all requests"
+        className="min-w-40 flex-1"
       />
       <label className="flex items-center gap-1.5 pb-2 text-xs">
         <input

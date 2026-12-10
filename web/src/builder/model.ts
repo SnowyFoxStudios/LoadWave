@@ -75,6 +75,28 @@ export interface Threshold {
   op: string;
   value: string;
   abortOnFail: boolean;
+  /** Series selector: only series carrying every one of these tags count.
+   *  The editor exposes the request name; any other tag read from a file is
+   *  kept as it was, so a round trip through the builder never widens a
+   *  threshold. */
+  tags: Pair[];
+}
+
+/** The tag key the builder's "Request" field edits. */
+export const THRESHOLD_REQUEST_TAG = 'name';
+
+/** The request name a threshold is scoped to, or '' for every request. */
+export function thresholdRequest(threshold: Threshold): string {
+  return threshold.tags.find((tag) => tag.key === THRESHOLD_REQUEST_TAG)?.value ?? '';
+}
+
+/** Scopes a threshold to one request name; blank removes the scope. Other
+ *  tags are left alone. */
+export function withThresholdRequest(threshold: Threshold, request: string): Pair[] {
+  const others = threshold.tags.filter((tag) => tag.key !== THRESHOLD_REQUEST_TAG);
+  if (request.trim() === '') return others;
+  const existing = threshold.tags.find((tag) => tag.key === THRESHOLD_REQUEST_TAG);
+  return [...others, { id: existing?.id ?? newId(), key: THRESHOLD_REQUEST_TAG, value: request }];
 }
 
 export interface Stage {
@@ -158,6 +180,7 @@ export function newThreshold(): Threshold {
     op: '<',
     value: '500',
     abortOnFail: false,
+    tags: [],
   };
 }
 
@@ -212,6 +235,7 @@ export function newDraft(): Draft {
         op: '<',
         value: '500',
         abortOnFail: false,
+        tags: [],
       },
       {
         id: newId(),
@@ -220,6 +244,7 @@ export function newDraft(): Draft {
         op: '<',
         value: '0.01',
         abortOnFail: false,
+        tags: [],
       },
     ],
     scenarios: [newScenario()],
@@ -256,6 +281,7 @@ export interface RawDraft {
     op: string;
     value: string;
     abortOnFail: boolean;
+    tags: { key: string; value: string }[];
   }[];
   scenarios: {
     name: string;
@@ -288,7 +314,12 @@ export function draftFromRaw(raw: RawDraft): Draft {
     headers: raw.headers.map((pair) => ({ id: newId(), ...pair })),
     tags: raw.tags.map((pair) => ({ id: newId(), ...pair })),
     stages: raw.stages.map((stage) => ({ id: newId(), ...stage })),
-    thresholds: raw.thresholds.map((threshold) => ({ id: newId(), ...threshold })),
+    thresholds: raw.thresholds.map((threshold) => ({
+      id: newId(),
+      ...threshold,
+      // Older servers do not send tags; treat that as unscoped.
+      tags: (threshold.tags ?? []).map((pair) => ({ id: newId(), ...pair })),
+    })),
     scenarios: raw.scenarios.map((scenario) => ({
       id: newId(),
       ...scenario,
@@ -508,6 +539,7 @@ export function toConfig(draft: Draft): YamlValue {
       op: threshold.op,
       value: toNumber(threshold.value) ?? 0,
       abortOnFail: threshold.abortOnFail ? true : undefined,
+      tags: pairsToMap(threshold.tags),
     })),
     scenarios: draft.scenarios.map((scenario) => ({
       name: text(scenario.name) ?? 'scenario',

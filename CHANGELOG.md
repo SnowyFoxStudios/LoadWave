@@ -49,6 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `VU.Vars`, and from `Setup`/`Teardown` with `loadwave.VarsFrom(ctx)`;
   declarative steps see them as `${name}` placeholders, under the scenario's
   own `vars`.
+- Thresholds scoped to one request or tag: `tags: { name: "PATCH /docs/{id}" }`
+  in YAML, or `--threshold 'http_req_duration{name:PATCH /docs/{id}}:p95<300'`
+  on the command line. Only series carrying every selector tag are merged,
+  percentiles from their combined histograms; the selector is shown in the
+  threshold's name, and one that matches nothing is reported as not measured.
+  The dashboard builder gains a "For request" field for it. `--threshold` no
+  longer splits on commas inside a selector.
 - Cardinality limits on every tier, with dropped samples surfaced in the report
   rather than silently understating the results.
 

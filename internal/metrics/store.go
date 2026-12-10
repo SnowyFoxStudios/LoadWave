@@ -656,6 +656,19 @@ func tagString(tags map[string]string) string {
 // Aggregate returns the cumulative aggregate for one metric across every
 // label combination, which is what thresholds are evaluated against.
 func (s *Store) Aggregate(metric string) (SeriesSummary, bool) {
+	return s.AggregateMatching(metric, nil)
+}
+
+// AggregateMatching is Aggregate restricted to the series whose labels carry
+// every key/value pair in match, so a threshold can be scoped to one request
+// name or tag. An empty match selects every series.
+//
+// The selected series are folded exactly as Aggregate folds all of them:
+// counts and sums are added, the mean is re-weighted by count, and
+// percentiles come from the merged histogram rather than from averaging each
+// series' own percentiles. A selector that matches nothing reports not found,
+// the same as a metric that was never observed.
+func (s *Store) AggregateMatching(metric string, match map[string]string) (SeriesSummary, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -664,7 +677,7 @@ func (s *Store) Aggregate(metric string) (SeriesSummary, bool) {
 
 	found := false
 	s.cumulative.each(func(a *aggregate) {
-		if a.metric != metric {
+		if a.metric != metric || !labelsMatch(a.labels, match) {
 			return
 		}
 		found = true
@@ -694,6 +707,16 @@ func (s *Store) Aggregate(metric string) (SeriesSummary, bool) {
 		total.Percentiles = percentilesOf(s.scratch)
 	}
 	return total, true
+}
+
+// labelsMatch reports whether labels carry every pair in match.
+func labelsMatch(labels loadwave.Labels, match map[string]string) bool {
+	for key, want := range match {
+		if got, ok := labels.Get(key); !ok || got != want {
+			return false
+		}
+	}
+	return true
 }
 
 // Totals returns one merged aggregate per metric, folded across every label

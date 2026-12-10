@@ -99,6 +99,10 @@ message Threshold {
   double value = 4;
   // Abort the run immediately on breach rather than only failing at the end.
   bool abort_on_fail = 5;
+  // Restricts the threshold to series whose labels carry every one of these
+  // key/value pairs, e.g. {"name": "PATCH /docs/{id}"}. Empty evaluates the
+  // metric across all series.
+  map<string, string> tags = 6;
 }
 
 // TestPlan is the complete, self-contained description of a run. Everything an

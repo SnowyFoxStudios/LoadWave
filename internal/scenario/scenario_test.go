@@ -122,6 +122,12 @@ thresholds: [{ metric: http_req_duration, stat: p42, op: "<", value: 1 }]`,
 		"unknown threshold operator": `
 load: { executor: constant-vus, vus: 1, duration: 1s }
 thresholds: [{ metric: http_req_duration, stat: p95, op: "~=", value: 1 }]`,
+		"threshold tag with an empty value": `
+load: { executor: constant-vus, vus: 1, duration: 1s }
+thresholds: [{ metric: http_req_duration, stat: p95, op: "<", value: 1, tags: { name: "" } }]`,
+		"threshold tag with an empty name": `
+load: { executor: constant-vus, vus: 1, duration: 1s }
+thresholds: [{ metric: http_req_duration, stat: p95, op: "<", value: 1, tags: { " ": x } }]`,
 		"duplicate scenario name": `
 load: { executor: constant-vus, vus: 1, duration: 1s }
 scenarios:
@@ -901,5 +907,43 @@ scenarios:
 	// shadows the run-wide one.
 	if len(requested) != 1 || requested[0] != "/t/acme/us" {
 		t.Errorf("requested %v, want [/t/acme/us]", requested)
+	}
+}
+
+// A threshold's tag selector must reach the coordinator, which evaluates it,
+// and survive the trip back through a worker's FromPlan.
+func TestThresholdTagsTravelInThePlan(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := scenario.Parse([]byte(`
+load: { executor: constant-vus, vus: 1, duration: 1s }
+thresholds:
+  - { metric: http_req_duration, stat: p95, op: "<", value: 300, tags: { name: "PATCH /docs/{id}" } }
+  - { metric: http_req_failed, stat: rate, op: "<", value: 0.01 }
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if want := "http_req_duration{name:PATCH /docs/{id}} p95 < 300"; cfg.Thresholds[0].String() != want {
+		t.Errorf("String() = %q, want %q", cfg.Thresholds[0].String(), want)
+	}
+
+	plan, err := cfg.Plan()
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if got := plan.GetThresholds()[0].GetTags()["name"]; got != "PATCH /docs/{id}" {
+		t.Errorf("plan threshold tags = %v", plan.GetThresholds()[0].GetTags())
+	}
+	if len(plan.GetThresholds()[1].GetTags()) != 0 {
+		t.Errorf("an unscoped threshold gained tags: %v", plan.GetThresholds()[1].GetTags())
+	}
+
+	recovered, err := scenario.FromPlan(plan)
+	if err != nil {
+		t.Fatalf("FromPlan: %v", err)
+	}
+	if recovered.Thresholds[0].Tags["name"] != "PATCH /docs/{id}" {
+		t.Errorf("round trip lost the selector: %+v", recovered.Thresholds[0])
 	}
 }
