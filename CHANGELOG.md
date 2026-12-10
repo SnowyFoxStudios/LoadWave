@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `HTTPClient.Cookies`, `SetCookies` and `ClearCookies` for logout and
   re-login flows; `http.disableCookies` (`HTTPOptions.DisableCookies`) turns
   the jar off.
+- A minimal WebSocket helper in the SDK: `vu.WS().Dial` opens a connection
+  through the VU's HTTP client, carrying its cookies and headers, and records
+  `ws_sessions`, `ws_connecting`, `ws_connect_failed`, `ws_msgs_sent`,
+  `ws_msgs_received` and `ws_session_duration`.
 - Cardinality limits on every tier, with dropped samples surfaced in the report
   rather than silently understating the results.
 

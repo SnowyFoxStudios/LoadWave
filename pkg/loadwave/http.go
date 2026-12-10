@@ -655,22 +655,29 @@ func (c *HTTPClient) readBody(r io.Reader) (bodyRead, bool, error) {
 // applyHeaders merges run-wide headers, per-request headers and the derived
 // content type, in increasing order of precedence.
 func (c *HTTPClient) applyHeaders(httpReq *http.Request, req *Request, contentType string) {
-	for key, values := range c.opts.Headers {
-		for _, v := range values {
-			httpReq.Header.Add(key, v)
-		}
-	}
-	for key, values := range req.Header {
-		httpReq.Header.Del(key)
-		for _, v := range values {
-			httpReq.Header.Add(key, v)
-		}
-	}
+	c.mergeHeaders(httpReq.Header, req.Header)
 	if contentType != "" && httpReq.Header.Get("Content-Type") == "" {
 		httpReq.Header.Set("Content-Type", contentType)
 	}
+}
+
+// mergeHeaders writes the run-wide headers, then perCall's over them, then the
+// configured User-Agent, into dst. Shared by HTTP requests and WebSocket
+// handshakes so the two can never disagree about what a VU sends.
+func (c *HTTPClient) mergeHeaders(dst, perCall http.Header) {
+	for key, values := range c.opts.Headers {
+		for _, v := range values {
+			dst.Add(key, v)
+		}
+	}
+	for key, values := range perCall {
+		dst.Del(key)
+		for _, v := range values {
+			dst.Add(key, v)
+		}
+	}
 	if c.opts.UserAgent != "" {
-		httpReq.Header.Set("User-Agent", c.opts.UserAgent)
+		dst.Set("User-Agent", c.opts.UserAgent)
 	}
 }
 

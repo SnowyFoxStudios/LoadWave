@@ -326,6 +326,11 @@ logout and re-login flows, `vu.HTTP().Cookies(url)` shows what the user would
 send, `vu.HTTP().SetCookies(url, ...)` seeds a session obtained elsewhere, and
 `vu.HTTP().ClearCookies()` signs that one user out.
 
+Applications with live connections can hold one open per user:
+`vu.WS().Dial(ctx, "/ws", loadwave.WSDialOptions{})` performs the handshake
+through the same client, so the session cookie and run-wide headers go along,
+and records connect time, failures and message counts as `ws_*` metrics.
+
 Because the scenarios are compiled in, every host in the fleet is provably
 running the same test. See [`examples/checkout`](examples/checkout) for a
 worked example with login, per-user state and a custom metric.
