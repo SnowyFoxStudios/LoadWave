@@ -174,6 +174,11 @@ func (r *reporter) printTotals(snapshot coordinator.Snapshot) {
 		fmt.Fprintf(writer, "  failed iterations\t%s (%s)\n",
 			formatCount(ratioCount(iterFailed)), formatPercent(iterFailed.Rate))
 	}
+	// Shown only when it happened: a failed VU start means part of the run
+	// was below its target load, which the throughput numbers alone hide.
+	if startFailed := totals[loadwave.MetricVUStartFailed]; startFailed.Sum > 0 {
+		fmt.Fprintf(writer, "  failed VU starts\t%s (retried)\n", formatCount(uint64(startFailed.Sum)))
+	}
 	if bytesIn := totals[loadwave.MetricHTTPReqBytesIn]; bytesIn.Sum > 0 {
 		fmt.Fprintf(writer, "  received\t%s\n", formatBytes(bytesIn.Sum))
 	}

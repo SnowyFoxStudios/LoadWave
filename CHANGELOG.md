@@ -59,4 +59,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cardinality limits on every tier, with dropped samples surfaced in the report
   rather than silently understating the results.
 
+### Fixed
+
+- A virtual user whose `OnVUStart` failed was silently abandoned: its slot
+  stayed occupied, the `vus` gauge kept counting it and the run quietly
+  generated less load than asked for. Failed starts are now counted in a new
+  `vu_start_failed` metric, reported as a dashboard event (rate-limited, one
+  per scenario every few seconds), and retried on a fresh VU with exponential
+  backoff until the target VU count is reached. `vus` now only counts users
+  that have started.
+
 [Unreleased]: https://github.com/SnowyFoxStudios/LoadWave/compare/main...HEAD

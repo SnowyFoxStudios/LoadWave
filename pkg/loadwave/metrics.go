@@ -57,8 +57,13 @@ const (
 	MetricIterationDuration = "iteration_duration"
 	// MetricIterationFailed is the share of iterations that returned an error.
 	MetricIterationFailed = "iteration_failed"
-	// MetricVUs is the number of virtual users currently executing.
+	// MetricVUs is the number of virtual users currently executing. A user
+	// whose OnVUStart has not yet succeeded is not counted.
 	MetricVUs = "vus"
+	// MetricVUStartFailed counts OnVUStart attempts that returned an error or
+	// panicked. The engine retries the slot with backoff, so a non-zero value
+	// means the run spent part of its time below its target VU count.
+	MetricVUStartFailed = "vu_start_failed"
 
 	// MetricHTTPReqs counts HTTP requests issued.
 	MetricHTTPReqs = "http_reqs"

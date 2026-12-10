@@ -59,6 +59,12 @@ type Scenario struct {
 
 	// OnVUStart initialises per-user state — logging a distinct user in,
 	// picking a row from a fixture file. Store it on the VU with VU.SetState.
+	//
+	// If it returns an error or panics, the failure is counted in
+	// vu_start_failed and reported as an event, and the engine retries with
+	// a fresh VU after an exponential backoff (0.5 s doubling to 30 s) until
+	// it succeeds or the run no longer wants that user. The user does not
+	// count towards the vus gauge until it has started.
 	OnVUStart func(ctx context.Context, vu *VU) error
 
 	// OnVUStop cleans up per-user state.

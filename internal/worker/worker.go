@@ -244,6 +244,9 @@ func (w *Worker) build(msg *loadwavev1.StartRun) (*activeRun, error) {
 			Count: msg.GetShardCount(),
 		},
 		Vars: cfg.Vars,
+		Events: func(level slog.Level, message string, fields map[string]string) {
+			w.LogEvent(logLevel(level), msg.GetRunId(), message, fields)
+		},
 	})
 	if err != nil {
 		httpFactory.Close()
@@ -424,6 +427,20 @@ func (w *Worker) reportStatus(
 		ActiveVus:           vus,
 		CompletedIterations: iterations,
 	})
+}
+
+// logLevel maps a slog level onto the wire enum.
+func logLevel(level slog.Level) loadwavev1.LogLevel {
+	switch {
+	case level >= slog.LevelError:
+		return loadwavev1.LogLevel_LOG_LEVEL_ERROR
+	case level >= slog.LevelWarn:
+		return loadwavev1.LogLevel_LOG_LEVEL_WARN
+	case level >= slog.LevelInfo:
+		return loadwavev1.LogLevel_LOG_LEVEL_INFO
+	default:
+		return loadwavev1.LogLevel_LOG_LEVEL_DEBUG
+	}
 }
 
 // LogEvent forwards a notable event to the agent, and on to the dashboard.
