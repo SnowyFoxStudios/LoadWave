@@ -319,6 +319,13 @@ go build -o checkout ./cmd/checkout
 ./checkout agent --coordinator loadgen-controller:8090   # the same binary
 ```
 
+Each virtual user has its own cookie jar, so an application with a cookie
+session needs no special handling: log in once in `OnVUStart` and the session
+cookies go out on that user's later requests, honouring their paths. For
+logout and re-login flows, `vu.HTTP().Cookies(url)` shows what the user would
+send, `vu.HTTP().SetCookies(url, ...)` seeds a session obtained elsewhere, and
+`vu.HTTP().ClearCookies()` signs that one user out.
+
 Because the scenarios are compiled in, every host in the fleet is provably
 running the same test. See [`examples/checkout`](examples/checkout) for a
 worked example with login, per-user state and a custom metric.

@@ -45,6 +45,14 @@
 // a scenario shares between users — a package-level map, a fixture slice being
 // mutated — is the scenario's own problem to synchronise.
 //
+// # Sessions
+//
+// Every VU's HTTP client has its own cookie jar, so cookie-based sessions work
+// without any code: a Set-Cookie from a login goes back on that VU's later
+// requests, and no other VU ever sees it, whether or not connection pools are
+// shared. HTTPClient.Cookies, SetCookies and ClearCookies inspect, seed and
+// reset the jar; HTTPOptions.DisableCookies turns it off.
+//
 // # Metrics
 //
 // The HTTP client records the standard metric set automatically. Scenarios can

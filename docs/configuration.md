@@ -192,6 +192,7 @@ http:
 | `maxIdleConnsPerHost` | int | `512` | Pooled idle connections per host. |
 | `disableKeepAlives` | bool | `false` | Fresh connection per request, so setup cost is measured too. |
 | `disableCompression` | bool | `false` | Stop requesting gzip. |
+| `disableCookies` | bool | `false` | Turn off the per-VU cookie jar. |
 | `followRedirects` | bool | `false` | Follow 3xx responses. |
 | `maxRedirects` | int | `10` | Redirect depth cap. |
 | `isolatePerVU` | bool | `false` | Give every VU its own connection pool. |
@@ -209,6 +210,16 @@ load test produces numbers that are quietly wrong.
 **`followRedirects` is off.** A load test usually wants to measure the redirect
 itself rather than silently follow it and attribute the cost to the first
 request.
+
+**Cookies are on, one jar per virtual user.** Every VU keeps the cookies
+servers set on it, the way a browser does, and sends them back according to
+their `Domain`, `Path`, `Secure` and expiry — so a login step in a YAML
+scenario signs that VU in for the rest of the run, and an application with a
+cookie session is tested on its signed-in path rather than its anonymous one.
+Jars are never shared: one VU's session is invisible to every other, even
+though they share a connection pool. Cookies set on a redirect are kept when
+`followRedirects` is on. Set `disableCookies: true` for a pure throughput test
+against an endpoint whose cookies you do not want echoed back.
 
 **`isolatePerVU` is off.** Sharing one pool is far cheaper. Turn it on when you
 need each virtual user to behave like a genuinely separate client — at the cost
