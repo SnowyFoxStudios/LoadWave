@@ -75,5 +75,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worker is started with `--stop-on-stdin-eof`), which works on every
   platform; Unix still receives SIGINT as well. A worker whose agent dies now
   exits too, instead of lingering as an orphan.
+- Requests and WebSocket dials cut off because the run ended or a ramp-down
+  stopped their virtual user are no longer recorded as failed requests with
+  status 0, and the iteration they interrupted no longer counts towards
+  `iteration_failed`. They are discarded, and counted in the new
+  `http_reqs_cancelled` metric instead. A request that exceeds its own or the
+  client's timeout is still a failure.
 
 [Unreleased]: https://github.com/SnowyFoxStudios/LoadWave/compare/main...HEAD

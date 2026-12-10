@@ -123,7 +123,11 @@ func (w *WSClient) Dial(ctx context.Context, rawURL string, opts WSDialOptions) 
 	elapsed := time.Since(start)
 
 	if err != nil {
-		w.recordFailure(labels, resp, err)
+		if vu := c.vu; vu != nil && vu.cancelledByStop(err) {
+			vu.discardRequest(name, "WS")
+		} else {
+			w.recordFailure(labels, resp, err)
+		}
 		return nil, fmt.Errorf("dial %s: %w", target.Redacted(), err)
 	}
 

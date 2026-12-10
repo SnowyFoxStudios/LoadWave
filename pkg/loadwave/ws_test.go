@@ -136,9 +136,11 @@ func TestWSDialCarriesTheVUSessionAndHeaders(t *testing.T) {
 			if n, _ := recorder.count(loadwave.MetricWSSessions); n != 1 {
 				t.Errorf("ws_sessions observations = %d, want 1", n)
 			}
+			// Recorded, not positive: a loopback handshake can finish inside
+			// the Windows clock's resolution and read as 0 ms.
 			obs, ok := recorder.find(loadwave.MetricWSConnecting)
-			if !ok || obs.value <= 0 {
-				t.Errorf("ws_connecting = %+v, want a positive duration", obs)
+			if !ok || obs.value < 0 {
+				t.Errorf("ws_connecting = %+v, want a recorded, non-negative duration", obs)
 			}
 			if name, _ := obs.labels.Get(loadwave.LabelName); name != "WS /ws" {
 				t.Errorf("name label = %q, want the derived WS /ws", name)
