@@ -7,26 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Added
 
-- Distributed execution: a coordinator, agents that dial out to it, and worker
-  processes supervised per host. Agents joining mid-run are put to work
-  immediately; when one dies, the survivors absorb its share.
-- Load profiles: `constant-vus` and `ramping-vus`, with linear interpolation
-  between stages and an optional cap on iterations started per second.
-- Two ways to write a test: a typed Go SDK (`pkg/loadwave`) compiled into your
-  own binary, and a declarative YAML format with templating, JSON capture and
-  think times.
-- Metric aggregation built on mergeable HDR histograms, so percentiles stay
-  correct when a run is spread over many machines.
-- Thresholds evaluated against whole-run aggregates, with `abortOnFail` to cut
-  a run short, and exit codes that distinguish a tool failure from a breached
-  threshold.
-- A live dashboard, embedded in the binary: charts for virtual users,
-  throughput, response-time percentiles and responses by status class, plus a
-  per-endpoint table, agent health and an event log.
-- REST and WebSocket APIs covering everything the dashboard can do.
-- `loadwave validate`, for checking a configuration in a pre-commit hook.
 - A cookie jar per virtual user, on by default, so applications with
   cookie-based sessions can be tested on their signed-in path from both the Go
   SDK and YAML. Jars are never shared between VUs, even on a shared connection
@@ -56,8 +40,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   threshold's name, and one that matches nothing is reported as not measured.
   The dashboard builder gains a "For request" field for it. `--threshold` no
   longer splits on commas inside a selector.
-- Cardinality limits on every tier, with dropped samples surfaced in the report
-  rather than silently understating the results.
 
 ### Changed
 
@@ -98,4 +80,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `http_reqs_cancelled` metric instead. A request that exceeds its own or the
   client's timeout is still a failure.
 
-[Unreleased]: https://github.com/SnowyFoxStudios/LoadWave/compare/main...HEAD
+## [0.1.0] - 2026-08-18
+
+### Added
+
+- Distributed execution: a coordinator, agents that dial out to it, and worker
+  processes supervised per host. Agents joining mid-run are put to work
+  immediately; when one dies, the survivors absorb its share.
+- Load profiles: `constant-vus` and `ramping-vus`, with linear interpolation
+  between stages and an optional cap on iterations started per second.
+- Two ways to write a test: a typed Go SDK (`pkg/loadwave`) compiled into your
+  own binary, and a declarative YAML format with templating, JSON capture and
+  think times.
+- Metric aggregation built on mergeable HDR histograms, so percentiles stay
+  correct when a run is spread over many machines.
+- Thresholds evaluated against whole-run aggregates, with `abortOnFail` to cut
+  a run short, and exit codes that distinguish a tool failure from a breached
+  threshold.
+- A live dashboard, embedded in the binary: charts for virtual users,
+  throughput, response-time percentiles and responses by status class, plus a
+  per-endpoint table, agent health and an event log.
+- REST and WebSocket APIs covering everything the dashboard can do.
+- `loadwave validate`, for checking a configuration in a pre-commit hook.
+- Cardinality limits on every tier, with dropped samples surfaced in the report
+  rather than silently understating the results.
+
+[Unreleased]: https://github.com/SnowyFoxStudios/LoadWave/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/SnowyFoxStudios/LoadWave/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/SnowyFoxStudios/LoadWave/releases/tag/v0.1.0
