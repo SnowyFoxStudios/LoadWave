@@ -53,6 +53,13 @@
 // shared. HTTPClient.Cookies, SetCookies and ClearCookies inspect, seed and
 // reset the jar; HTTPOptions.DisableCookies turns it off.
 //
+// # WebSockets
+//
+// VU.WS dials WebSocket connections through the VU's HTTP client, so the
+// handshake carries the same cookies, headers and TLS settings. Connect time,
+// failed dials, messages and session length are recorded as ws_* metrics.
+// A WSConn, unlike the VU, may be read on one goroutine while another writes.
+//
 // # Metrics
 //
 // The HTTP client records the standard metric set automatically. Scenarios can

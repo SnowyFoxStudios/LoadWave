@@ -25,6 +25,11 @@ rates are fractions of one.
 | `vus` | gauge | Virtual users currently executing. |
 | `checks` | rate | Share of checks that passed. |
 | `errors` | counter | Errors reported by scenarios. |
+| `ws_sessions` | counter | WebSocket connections opened through `vu.WS()`. |
+| `ws_connecting` | trend | Time to open a WebSocket: TCP, TLS and the upgrade handshake. |
+| `ws_connect_failed` | rate | Share of WebSocket dials that failed. A refused upgrade has `error=handshake` and the server's `status`. |
+| `ws_msgs_sent` / `_received` | counter | WebSocket messages written and read through the helper. |
+| `ws_session_duration` | trend | How long a WebSocket stayed open, recorded on `Close`. |
 
 ### `http_req_duration` versus `http_req_waiting`
 
