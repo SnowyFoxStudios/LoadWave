@@ -121,6 +121,13 @@ type Run struct {
 	thresholds   []ThresholdResult
 	breached     bool
 
+	// thresholdStop and thresholdNoted latch the first abortOnFail breach,
+	// so that it is acted on and announced once. Thresholds are evaluated
+	// every tick and a breach usually persists, which used to log
+	// "stopping: threshold breached" once a second until the run ended.
+	thresholdStop  bool
+	thresholdNoted bool
+
 	// published is the newest bucket already pushed to live subscribers, so
 	// each tick sends only what is new.
 	published time.Time
@@ -211,6 +218,30 @@ func (r *Run) addEvent(event Event) {
 		r.events = append(r.events[:0], r.events[keep:]...)
 	}
 }
+
+// latchThresholdStop reports whether this is the first time a breach asked
+// the run to stop.
+func (r *Run) latchThresholdStop() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	first := !r.thresholdStop
+	r.thresholdStop = true
+	return first
+}
+
+// latchThresholdNoted reports whether this is the first time an abortOnFail
+// breach was let pass because stopping on threshold failure is off.
+func (r *Run) latchThresholdNoted() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	first := !r.thresholdNoted
+	r.thresholdNoted = true
+	return first
+}
+
+// StopsOnThresholdFailure reports whether a breached abortOnFail threshold
+// stops this run.
+func (r *Run) StopsOnThresholdFailure() bool { return r.plan.GetStopOnThresholdFailure() }
 
 // Events returns a copy of the run's event log.
 //
@@ -316,21 +347,24 @@ func (r *Run) Breached() bool {
 
 // Summary is the API's view of a run.
 type Summary struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	Phase      string            `json:"phase"`
-	CreatedAt  time.Time         `json:"createdAt"`
-	StartAt    time.Time         `json:"startAt,omitempty"`
-	StartedAt  time.Time         `json:"startedAt,omitempty"`
-	EndedAt    time.Time         `json:"endedAt,omitempty"`
-	ElapsedSec float64           `json:"elapsedSeconds"`
-	PeakVUs    int               `json:"peakVUs"`
-	Profile    string            `json:"profile"`
-	BaseURL    string            `json:"baseURL"`
-	StopReason string            `json:"stopReason,omitempty"`
-	Failure    string            `json:"failure,omitempty"`
-	Breached   bool              `json:"thresholdsBreached"`
-	Tags       map[string]string `json:"tags,omitempty"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Phase      string    `json:"phase"`
+	CreatedAt  time.Time `json:"createdAt"`
+	StartAt    time.Time `json:"startAt,omitempty"`
+	StartedAt  time.Time `json:"startedAt,omitempty"`
+	EndedAt    time.Time `json:"endedAt,omitempty"`
+	ElapsedSec float64   `json:"elapsedSeconds"`
+	PeakVUs    int       `json:"peakVUs"`
+	Profile    string    `json:"profile"`
+	BaseURL    string    `json:"baseURL"`
+	StopReason string    `json:"stopReason,omitempty"`
+	Failure    string    `json:"failure,omitempty"`
+	Breached   bool      `json:"thresholdsBreached"`
+	// StopOnThresholdFailure says whether a breached abortOnFail threshold
+	// stops the run, so the dashboard can say so before it happens.
+	StopOnThresholdFailure bool              `json:"stopOnThresholdFailure"`
+	Tags                   map[string]string `json:"tags,omitempty"`
 
 	Participants []participant     `json:"participants"`
 	Thresholds   []ThresholdResult `json:"thresholds"`
@@ -345,21 +379,23 @@ func (r *Run) Summary(profile string) Summary {
 		participants = append(participants, *p)
 	}
 	summary := Summary{
-		ID:           r.id,
-		Name:         r.name,
-		Phase:        PhaseName(r.phase),
-		CreatedAt:    r.createdAt,
-		StartAt:      r.startAt,
-		StartedAt:    r.startedAt,
-		EndedAt:      r.endedAt,
-		PeakVUs:      r.peakVUs,
-		Profile:      profile,
-		BaseURL:      r.plan.GetBaseUrl(),
-		StopReason:   r.stopWhy,
-		Failure:      r.failure,
-		Breached:     r.breached,
-		Tags:         r.plan.GetTags(),
-		Participants: participants,
+		ID:         r.id,
+		Name:       r.name,
+		Phase:      PhaseName(r.phase),
+		CreatedAt:  r.createdAt,
+		StartAt:    r.startAt,
+		StartedAt:  r.startedAt,
+		EndedAt:    r.endedAt,
+		PeakVUs:    r.peakVUs,
+		Profile:    profile,
+		BaseURL:    r.plan.GetBaseUrl(),
+		StopReason: r.stopWhy,
+		Failure:    r.failure,
+		Breached:   r.breached,
+
+		StopOnThresholdFailure: r.plan.GetStopOnThresholdFailure(),
+		Tags:                   r.plan.GetTags(),
+		Participants:           participants,
 		// Never nil: a run with no evaluation yet (just started, or with no
 		// thresholds configured) would otherwise send `"thresholds":null`,
 		// and the dashboard calls .length on this without a null guard.

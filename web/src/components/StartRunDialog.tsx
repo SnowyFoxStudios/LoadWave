@@ -493,6 +493,12 @@ function ValidationPanel({
           <>
             <dt className="text-ink-3">Thresholds</dt>
             <dd className="text-ink-2 font-mono">{summary.thresholds.join(' · ')}</dd>
+            <dt className="text-ink-3">On breach</dt>
+            <dd className="text-ink-2">
+              {summary.stopOnThresholdFailure
+                ? 'abort thresholds stop the run'
+                : 'reported and exits 2; the run finishes'}
+            </dd>
           </>
         ) : null}
       </dl>

@@ -434,7 +434,9 @@ type Threshold struct {
 	Stat   ThresholdStat          `protobuf:"varint,2,opt,name=stat,proto3,enum=loadwave.v1.ThresholdStat" json:"stat,omitempty"`
 	Op     ThresholdOp            `protobuf:"varint,3,opt,name=op,proto3,enum=loadwave.v1.ThresholdOp" json:"op,omitempty"`
 	Value  float64                `protobuf:"fixed64,4,opt,name=value,proto3" json:"value,omitempty"`
-	// Abort the run immediately on breach rather than only failing at the end.
+	// Stop the run on breach rather than only failing at the end. Honoured
+	// only when the plan's stop_on_threshold_failure is set; otherwise a
+	// breach is reported and the run carries on.
 	AbortOnFail bool `protobuf:"varint,5,opt,name=abort_on_fail,json=abortOnFail,proto3" json:"abort_on_fail,omitempty"`
 	// Restricts the threshold to series whose labels carry every one of these
 	// key/value pairs, e.g. {"name": "PATCH /docs/{id}"}. Empty evaluates the
@@ -541,9 +543,14 @@ type TestPlan struct {
 	// any --var overrides. Carried as a field of its own rather than left
 	// inside config_yaml so that a plan assembled programmatically, with no
 	// YAML behind it, can still hand its scenarios their settings.
-	Vars          map[string]string `protobuf:"bytes,9,rep,name=vars,proto3" json:"vars,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Vars map[string]string `protobuf:"bytes,9,rep,name=vars,proto3" json:"vars,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Whether a breached threshold marked abort_on_fail stops the run. Off by
+	// default: breaches are evaluated and reported (and the run exits 2), but
+	// the run is allowed to finish, so its results cover the whole profile.
+	// Thresholds without abort_on_fail never stop a run, whatever this says.
+	StopOnThresholdFailure bool `protobuf:"varint,10,opt,name=stop_on_threshold_failure,json=stopOnThresholdFailure,proto3" json:"stop_on_threshold_failure,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *TestPlan) Reset() {
@@ -639,6 +646,13 @@ func (x *TestPlan) GetVars() map[string]string {
 	return nil
 }
 
+func (x *TestPlan) GetStopOnThresholdFailure() bool {
+	if x != nil {
+		return x.StopOnThresholdFailure
+	}
+	return false
+}
+
 var File_loadwave_v1_plan_proto protoreflect.FileDescriptor
 
 const file_loadwave_v1_plan_proto_rawDesc = "" +
@@ -669,7 +683,7 @@ const file_loadwave_v1_plan_proto_rawDesc = "" +
 	"\x04tags\x18\x06 \x03(\v2 .loadwave.v1.Threshold.TagsEntryR\x04tags\x1a7\n" +
 	"\tTagsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x80\x04\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbb\x04\n" +
 	"\bTestPlan\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
 	"\bbase_url\x18\x02 \x01(\tR\abaseUrl\x12,\n" +
@@ -682,7 +696,9 @@ const file_loadwave_v1_plan_proto_rawDesc = "" +
 	"\x11workers_per_agent\x18\a \x01(\rR\x0fworkersPerAgent\x12\x1f\n" +
 	"\vconfig_yaml\x18\b \x01(\fR\n" +
 	"configYaml\x123\n" +
-	"\x04vars\x18\t \x03(\v2\x1f.loadwave.v1.TestPlan.VarsEntryR\x04vars\x1a7\n" +
+	"\x04vars\x18\t \x03(\v2\x1f.loadwave.v1.TestPlan.VarsEntryR\x04vars\x129\n" +
+	"\x19stop_on_threshold_failure\x18\n" +
+	" \x01(\bR\x16stopOnThresholdFailure\x1a7\n" +
 	"\tTagsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a7\n" +

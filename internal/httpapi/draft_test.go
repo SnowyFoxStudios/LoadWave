@@ -34,3 +34,15 @@ thresholds:
 		t.Error("an unscoped threshold must carry an empty tag list, not null")
 	}
 }
+
+// The builder's stop-on-failure toggle reflects the file it opened.
+func TestDraftCarriesStopOnThresholdFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, on := range []bool{false, true} {
+		cfg := &scenario.Config{StopOnThresholdFailure: on}
+		if got := draftFromConfig(cfg).StopOnThresholdFailure; got != on {
+			t.Errorf("stopOnThresholdFailure %v became %v in the draft", on, got)
+		}
+	}
+}

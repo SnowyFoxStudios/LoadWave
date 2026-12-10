@@ -116,7 +116,16 @@ out a real run to discover it.`,
 			if len(cfg.Thresholds) > 0 {
 				fmt.Fprintf(out, "\n  thresholds (%d):\n", len(cfg.Thresholds))
 				for _, t := range cfg.Thresholds {
-					fmt.Fprintf(out, "    - %s\n", t)
+					suffix := ""
+					if t.AbortOnFail {
+						suffix = " (abortOnFail)"
+					}
+					fmt.Fprintf(out, "    - %s%s\n", t, suffix)
+				}
+				if cfg.StopOnThresholdFailure {
+					fmt.Fprintln(out, "  on breach: a threshold marked abortOnFail stops the run; all breaches exit 2")
+				} else {
+					fmt.Fprintln(out, "  on breach: reported and exits 2; the run is never stopped early")
 				}
 			}
 			fmt.Fprintln(out)

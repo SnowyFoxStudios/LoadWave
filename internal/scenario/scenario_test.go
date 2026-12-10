@@ -947,3 +947,58 @@ thresholds:
 		t.Errorf("round trip lost the selector: %+v", recovered.Thresholds[0])
 	}
 }
+
+// stopOnThresholdFailure is off unless asked for, and reaches the
+// coordinator in the plan, with or without YAML behind it.
+func TestStopOnThresholdFailureTravelsInThePlan(t *testing.T) {
+	t.Parallel()
+
+	off, err := scenario.Parse([]byte(`
+load: { executor: constant-vus, vus: 1, duration: 1s }
+thresholds: [{ metric: http_req_failed, stat: rate, op: "<", value: 0.01, abortOnFail: true }]
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if off.StopOnThresholdFailure {
+		t.Fatal("stopOnThresholdFailure defaulted to on")
+	}
+	offPlan, err := off.Plan()
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if offPlan.GetStopOnThresholdFailure() {
+		t.Error("plan stops on threshold failure without being asked to")
+	}
+
+	on, err := scenario.Parse([]byte(`
+stopOnThresholdFailure: true
+load: { executor: constant-vus, vus: 1, duration: 1s }
+thresholds: [{ metric: http_req_failed, stat: rate, op: "<", value: 0.01, abortOnFail: true }]
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	plan, err := on.Plan()
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if !plan.GetStopOnThresholdFailure() {
+		t.Fatal("stopOnThresholdFailure: true did not reach the plan")
+	}
+	recovered, err := scenario.FromPlan(plan)
+	if err != nil {
+		t.Fatalf("FromPlan: %v", err)
+	}
+	if !recovered.StopOnThresholdFailure {
+		t.Error("stopOnThresholdFailure was lost on the way back from the plan")
+	}
+
+	bare, err := scenario.FromPlan(&loadwavev1.TestPlan{StopOnThresholdFailure: true})
+	if err != nil {
+		t.Fatalf("FromPlan without YAML: %v", err)
+	}
+	if !bare.StopOnThresholdFailure {
+		t.Error("a YAML-less plan lost stopOnThresholdFailure")
+	}
+}

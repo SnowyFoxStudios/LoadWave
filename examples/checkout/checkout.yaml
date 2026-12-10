@@ -54,12 +54,20 @@ thresholds:
   - { metric: checks, stat: rate, op: ">", value: 0.99 }
 
   # An error rate this high means the environment is broken, not slow, and
-  # there is nothing to learn from finishing the run.
+  # there is nothing to learn from finishing the run. abortOnFail marks it as
+  # the one threshold allowed to stop the run; stopOnThresholdFailure, below,
+  # is what actually lets it. Without that switch every breach is reported
+  # and fails the run (exit 2), but the run always finishes.
   - { metric: http_req_failed, stat: rate, op: "<", value: 0.25, abortOnFail: true }
 
   # The custom metric emitted by the checkout scenario, treated exactly like a
   # built-in one.
   - { metric: cart_value, stat: p50, op: ">", value: 0 }
+
+# Let a breached abortOnFail threshold stop the run. Thresholds without
+# abortOnFail never stop it, even with this on. The command-line equivalent is
+# --stop-on-threshold-failure.
+stopOnThresholdFailure: true
 
 scenarios:
   # Weights set here override the ones declared in Go, so the traffic mix can

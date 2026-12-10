@@ -44,7 +44,9 @@ type draft struct {
 	Tags    []draftPair `json:"tags"`
 
 	Thresholds []draftThreshold `json:"thresholds"`
-	Scenarios  []draftScenario  `json:"scenarios"`
+	// StopOnThresholdFailure is the builder's "stop on failure" toggle.
+	StopOnThresholdFailure bool            `json:"stopOnThresholdFailure"`
+	Scenarios              []draftScenario `json:"scenarios"`
 }
 
 type draftStage struct {
@@ -108,19 +110,20 @@ type draftStep struct {
 // enough to keep editing from.
 func draftFromConfig(cfg *scenario.Config) draft {
 	d := draft{
-		Name:                  cfg.Name,
-		BaseURL:               cfg.BaseURL,
-		Executor:              cfg.Load.Executor,
-		BetweenRequests:       cfg.BetweenRequests,
-		WorkersPerAgent:       intOrBlank(cfg.WorkersPerAgent),
-		Timeout:               durationOrBlank(cfg.HTTP.Timeout),
-		FollowRedirects:       cfg.HTTP.FollowRedirects,
-		InsecureSkipTLSVerify: cfg.HTTP.InsecureSkipTLSVerify,
-		Headers:               pairsFromMap(cfg.HTTP.Headers),
-		Tags:                  pairsFromMap(cfg.Tags),
-		MaxIterationRate:      intOrBlank(cfg.Load.MaxIterationRate),
-		Iterations:            uintOrBlank(cfg.Load.Iterations),
-		GracefulStop:          durationOrBlank(cfg.Load.GracefulStop),
+		Name:                   cfg.Name,
+		BaseURL:                cfg.BaseURL,
+		Executor:               cfg.Load.Executor,
+		BetweenRequests:        cfg.BetweenRequests,
+		WorkersPerAgent:        intOrBlank(cfg.WorkersPerAgent),
+		Timeout:                durationOrBlank(cfg.HTTP.Timeout),
+		FollowRedirects:        cfg.HTTP.FollowRedirects,
+		InsecureSkipTLSVerify:  cfg.HTTP.InsecureSkipTLSVerify,
+		Headers:                pairsFromMap(cfg.HTTP.Headers),
+		Tags:                   pairsFromMap(cfg.Tags),
+		MaxIterationRate:       intOrBlank(cfg.Load.MaxIterationRate),
+		Iterations:             uintOrBlank(cfg.Load.Iterations),
+		GracefulStop:           durationOrBlank(cfg.Load.GracefulStop),
+		StopOnThresholdFailure: cfg.StopOnThresholdFailure,
 		// Never nil, any of the three: this whole struct is JSON-encoded
 		// straight to the browser, which unconditionally maps over each of
 		// these — including stages when the executor is constant-vus, and

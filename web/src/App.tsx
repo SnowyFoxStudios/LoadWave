@@ -672,7 +672,10 @@ export default function App() {
           </section>
 
           <div className="grid gap-3 xl:grid-cols-2">
-            <Thresholds results={thresholds.length > 0 ? thresholds : run.thresholds} />
+            <Thresholds
+              results={thresholds.length > 0 ? thresholds : run.thresholds}
+              stopOnFailure={run.stopOnThresholdFailure ?? false}
+            />
             <Agents agents={agents} />
           </div>
 

@@ -69,6 +69,13 @@ type Config struct {
 	// overrides them from the command line.
 	Vars map[string]string `yaml:"vars,omitempty"`
 
+	// StopOnThresholdFailure lets a breached threshold marked abortOnFail
+	// stop the run. Off by default: thresholds are evaluated and reported
+	// live, in the report and in the exit code, but never cut a run short,
+	// because a run stopped early measured less than it was asked to.
+	// Thresholds without abortOnFail never stop a run either way.
+	StopOnThresholdFailure bool `yaml:"stopOnThresholdFailure,omitempty"`
+
 	// WorkersPerAgent is how many worker processes each agent should spawn.
 	// Zero lets each agent decide from its own core count.
 	WorkersPerAgent int `yaml:"workersPerAgent,omitempty"`
@@ -140,11 +147,13 @@ type HTTPConfig struct {
 
 // Threshold is a pass/fail assertion evaluated when the run ends.
 type Threshold struct {
-	Metric      string  `yaml:"metric"`
-	Stat        string  `yaml:"stat"`
-	Op          string  `yaml:"op"`
-	Value       float64 `yaml:"value"`
-	AbortOnFail bool    `yaml:"abortOnFail"`
+	Metric string  `yaml:"metric"`
+	Stat   string  `yaml:"stat"`
+	Op     string  `yaml:"op"`
+	Value  float64 `yaml:"value"`
+	// AbortOnFail marks a threshold whose breach stops the run, when the
+	// configuration's StopOnThresholdFailure is on. Ignored otherwise.
+	AbortOnFail bool `yaml:"abortOnFail"`
 
 	// Tags scopes the threshold to the series carrying every one of these
 	// labels, e.g. {name: "PATCH /docs/{id}"} for one request. Empty
@@ -394,6 +403,8 @@ func (c *Config) Plan() (*loadwavev1.TestPlan, error) {
 		Tags:            c.Tags,
 		WorkersPerAgent: workers,
 		Vars:            c.Vars,
+
+		StopOnThresholdFailure: c.StopOnThresholdFailure,
 	}
 
 	for _, s := range c.Scenarios {
@@ -447,7 +458,12 @@ func (c *Config) Plan() (*loadwavev1.TestPlan, error) {
 // is enough for a run whose scenarios are all compiled into the binary.
 func FromPlan(plan *loadwavev1.TestPlan) (*Config, error) {
 	if len(plan.GetConfigYaml()) == 0 {
-		return &Config{Name: plan.GetName(), BaseURL: plan.GetBaseUrl(), Vars: plan.GetVars()}, nil
+		return &Config{
+			Name:                   plan.GetName(),
+			BaseURL:                plan.GetBaseUrl(),
+			Vars:                   plan.GetVars(),
+			StopOnThresholdFailure: plan.GetStopOnThresholdFailure(),
+		}, nil
 	}
 
 	cfg, err := Parse(plan.GetConfigYaml())
@@ -459,6 +475,9 @@ func FromPlan(plan *loadwavev1.TestPlan) (*Config, error) {
 	// amended the plan programmatically, and then the field is what it meant.
 	if vars := plan.GetVars(); len(vars) > 0 {
 		cfg.Vars = vars
+	}
+	if plan.GetStopOnThresholdFailure() {
+		cfg.StopOnThresholdFailure = true
 	}
 	return cfg, nil
 }

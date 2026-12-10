@@ -179,3 +179,31 @@ func TestApplyThresholdsSplitsOnlyOutsideSelectors(t *testing.T) {
 		t.Errorf("thresholds = %+v", cfg.Thresholds)
 	}
 }
+
+func TestStopOnThresholdFailureFlag(t *testing.T) {
+	t.Parallel()
+
+	cfg := &scenario.Config{}
+	if err := parsePlanFlags(t).apply(cfg); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if cfg.StopOnThresholdFailure {
+		t.Fatal("stopping on threshold failure is on without the flag")
+	}
+
+	if err := parsePlanFlags(t, "--stop-on-threshold-failure").apply(cfg); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !cfg.StopOnThresholdFailure {
+		t.Fatal("--stop-on-threshold-failure did not turn it on")
+	}
+
+	// The flag only ever turns it on: a file asking for it keeps it.
+	fromFile := &scenario.Config{StopOnThresholdFailure: true}
+	if err := parsePlanFlags(t).apply(fromFile); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !fromFile.StopOnThresholdFailure {
+		t.Error("the file's stopOnThresholdFailure was dropped")
+	}
+}
