@@ -435,7 +435,11 @@ type Threshold struct {
 	Op     ThresholdOp            `protobuf:"varint,3,opt,name=op,proto3,enum=loadwave.v1.ThresholdOp" json:"op,omitempty"`
 	Value  float64                `protobuf:"fixed64,4,opt,name=value,proto3" json:"value,omitempty"`
 	// Abort the run immediately on breach rather than only failing at the end.
-	AbortOnFail   bool `protobuf:"varint,5,opt,name=abort_on_fail,json=abortOnFail,proto3" json:"abort_on_fail,omitempty"`
+	AbortOnFail bool `protobuf:"varint,5,opt,name=abort_on_fail,json=abortOnFail,proto3" json:"abort_on_fail,omitempty"`
+	// Restricts the threshold to series whose labels carry every one of these
+	// key/value pairs, e.g. {"name": "PATCH /docs/{id}"}. Empty evaluates the
+	// metric across all series.
+	Tags          map[string]string `protobuf:"bytes,6,rep,name=tags,proto3" json:"tags,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -503,6 +507,13 @@ func (x *Threshold) GetAbortOnFail() bool {
 		return x.AbortOnFail
 	}
 	return false
+}
+
+func (x *Threshold) GetTags() map[string]string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
 }
 
 // TestPlan is the complete, self-contained description of a run. Everything an
@@ -648,13 +659,17 @@ const file_loadwave_v1_plan_proto_rawDesc = "" +
 	"iterations\"9\n" +
 	"\vScenarioRef\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06weight\x18\x02 \x01(\rR\x06weight\"\xb7\x01\n" +
+	"\x06weight\x18\x02 \x01(\rR\x06weight\"\xa6\x02\n" +
 	"\tThreshold\x12\x16\n" +
 	"\x06metric\x18\x01 \x01(\tR\x06metric\x12.\n" +
 	"\x04stat\x18\x02 \x01(\x0e2\x1a.loadwave.v1.ThresholdStatR\x04stat\x12(\n" +
 	"\x02op\x18\x03 \x01(\x0e2\x18.loadwave.v1.ThresholdOpR\x02op\x12\x14\n" +
 	"\x05value\x18\x04 \x01(\x01R\x05value\x12\"\n" +
-	"\rabort_on_fail\x18\x05 \x01(\bR\vabortOnFail\"\x80\x04\n" +
+	"\rabort_on_fail\x18\x05 \x01(\bR\vabortOnFail\x124\n" +
+	"\x04tags\x18\x06 \x03(\v2 .loadwave.v1.Threshold.TagsEntryR\x04tags\x1a7\n" +
+	"\tTagsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x80\x04\n" +
 	"\bTestPlan\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
 	"\bbase_url\x18\x02 \x01(\tR\abaseUrl\x12,\n" +
@@ -711,7 +726,7 @@ func file_loadwave_v1_plan_proto_rawDescGZIP() []byte {
 }
 
 var file_loadwave_v1_plan_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_loadwave_v1_plan_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_loadwave_v1_plan_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_loadwave_v1_plan_proto_goTypes = []any{
 	(ExecutorType)(0),           // 0: loadwave.v1.ExecutorType
 	(ThresholdStat)(0),          // 1: loadwave.v1.ThresholdStat
@@ -721,28 +736,30 @@ var file_loadwave_v1_plan_proto_goTypes = []any{
 	(*ScenarioRef)(nil),         // 5: loadwave.v1.ScenarioRef
 	(*Threshold)(nil),           // 6: loadwave.v1.Threshold
 	(*TestPlan)(nil),            // 7: loadwave.v1.TestPlan
-	nil,                         // 8: loadwave.v1.TestPlan.TagsEntry
-	nil,                         // 9: loadwave.v1.TestPlan.VarsEntry
-	(*durationpb.Duration)(nil), // 10: google.protobuf.Duration
+	nil,                         // 8: loadwave.v1.Threshold.TagsEntry
+	nil,                         // 9: loadwave.v1.TestPlan.TagsEntry
+	nil,                         // 10: loadwave.v1.TestPlan.VarsEntry
+	(*durationpb.Duration)(nil), // 11: google.protobuf.Duration
 }
 var file_loadwave_v1_plan_proto_depIdxs = []int32{
-	10, // 0: loadwave.v1.Stage.duration:type_name -> google.protobuf.Duration
+	11, // 0: loadwave.v1.Stage.duration:type_name -> google.protobuf.Duration
 	0,  // 1: loadwave.v1.LoadProfile.executor:type_name -> loadwave.v1.ExecutorType
-	10, // 2: loadwave.v1.LoadProfile.duration:type_name -> google.protobuf.Duration
+	11, // 2: loadwave.v1.LoadProfile.duration:type_name -> google.protobuf.Duration
 	3,  // 3: loadwave.v1.LoadProfile.stages:type_name -> loadwave.v1.Stage
-	10, // 4: loadwave.v1.LoadProfile.graceful_stop:type_name -> google.protobuf.Duration
+	11, // 4: loadwave.v1.LoadProfile.graceful_stop:type_name -> google.protobuf.Duration
 	1,  // 5: loadwave.v1.Threshold.stat:type_name -> loadwave.v1.ThresholdStat
 	2,  // 6: loadwave.v1.Threshold.op:type_name -> loadwave.v1.ThresholdOp
-	4,  // 7: loadwave.v1.TestPlan.load:type_name -> loadwave.v1.LoadProfile
-	5,  // 8: loadwave.v1.TestPlan.scenarios:type_name -> loadwave.v1.ScenarioRef
-	6,  // 9: loadwave.v1.TestPlan.thresholds:type_name -> loadwave.v1.Threshold
-	8,  // 10: loadwave.v1.TestPlan.tags:type_name -> loadwave.v1.TestPlan.TagsEntry
-	9,  // 11: loadwave.v1.TestPlan.vars:type_name -> loadwave.v1.TestPlan.VarsEntry
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	8,  // 7: loadwave.v1.Threshold.tags:type_name -> loadwave.v1.Threshold.TagsEntry
+	4,  // 8: loadwave.v1.TestPlan.load:type_name -> loadwave.v1.LoadProfile
+	5,  // 9: loadwave.v1.TestPlan.scenarios:type_name -> loadwave.v1.ScenarioRef
+	6,  // 10: loadwave.v1.TestPlan.thresholds:type_name -> loadwave.v1.Threshold
+	9,  // 11: loadwave.v1.TestPlan.tags:type_name -> loadwave.v1.TestPlan.TagsEntry
+	10, // 12: loadwave.v1.TestPlan.vars:type_name -> loadwave.v1.TestPlan.VarsEntry
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_loadwave_v1_plan_proto_init() }
@@ -756,7 +773,7 @@ func file_loadwave_v1_plan_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_loadwave_v1_plan_proto_rawDesc), len(file_loadwave_v1_plan_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

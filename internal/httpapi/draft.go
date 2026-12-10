@@ -63,6 +63,9 @@ type draftThreshold struct {
 	Op          string `json:"op"`
 	Value       string `json:"value"`
 	AbortOnFail bool   `json:"abortOnFail"`
+	// Tags is the threshold's series selector. Carried through the builder
+	// so that opening and re-saving a file never drops a scope.
+	Tags []draftPair `json:"tags"`
 }
 
 type draftScenario struct {
@@ -147,6 +150,7 @@ func draftFromConfig(cfg *scenario.Config) draft {
 			Op:          t.Op,
 			Value:       strconv.FormatFloat(t.Value, 'g', -1, 64),
 			AbortOnFail: t.AbortOnFail,
+			Tags:        pairsFromMap(t.Tags),
 		})
 	}
 

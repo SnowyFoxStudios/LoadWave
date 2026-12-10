@@ -225,3 +225,87 @@ func TestRunPhaseIsTerminalOnce(t *testing.T) {
 		t.Fatalf("phase = %s, want aborted", run.Phase())
 	}
 }
+
+// A scoped threshold folds only the series its selector matches, and does so
+// from the merged histograms of those series — not from the whole metric, and
+// not by averaging each series' own percentile.
+func TestEvaluateThresholdsScopedToTags(t *testing.T) {
+	t.Parallel()
+
+	rec := metrics.NewRecorder(metrics.RecorderConfig{})
+	fastGet := loadwave.NewLabels(loadwave.LabelName, "GET /docs", loadwave.LabelStatus, "200")
+	// The slow request is split over two status codes, so its distribution
+	// lives in two series that must be merged before taking a percentile.
+	slowOK := loadwave.NewLabels(loadwave.LabelName, "PATCH /docs/{id}", loadwave.LabelStatus, "200")
+	slowErr := loadwave.NewLabels(loadwave.LabelName, "PATCH /docs/{id}", loadwave.LabelStatus, "500")
+
+	for range 900 {
+		rec.Trend(loadwave.MetricHTTPReqDuration, fastGet, 10)
+	}
+	// 100 PATCHes: 90 at 100ms (status 200) and 10 at 400ms (status 500).
+	// The merged p95 is 400ms. Averaging the two series' p95s would give
+	// 250ms; taking the whole metric would give 100ms.
+	for range 90 {
+		rec.Trend(loadwave.MetricHTTPReqDuration, slowOK, 100)
+	}
+	for range 10 {
+		rec.Trend(loadwave.MetricHTTPReqDuration, slowErr, 400)
+	}
+
+	store := metrics.NewStore(metrics.StoreConfig{Resolution: time.Second})
+	if err := store.Ingest(rec.Flush("run", "node", time.Now(), time.Second, 1)); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+
+	scoped := threshold(loadwave.MetricHTTPReqDuration, loadwavev1.ThresholdStat_THRESHOLD_STAT_P95,
+		loadwavev1.ThresholdOp_THRESHOLD_OP_LT, 300)
+	scoped.Tags = map[string]string{loadwave.LabelName: "PATCH /docs/{id}"}
+
+	unscoped := threshold(loadwave.MetricHTTPReqDuration, loadwavev1.ThresholdStat_THRESHOLD_STAT_P95,
+		loadwavev1.ThresholdOp_THRESHOLD_OP_LT, 300)
+
+	twoTags := threshold(loadwave.MetricHTTPReqDuration, loadwavev1.ThresholdStat_THRESHOLD_STAT_COUNT,
+		loadwavev1.ThresholdOp_THRESHOLD_OP_GTE, 0)
+	twoTags.Tags = map[string]string{loadwave.LabelName: "PATCH /docs/{id}", loadwave.LabelStatus: "500"}
+
+	noMatch := threshold(loadwave.MetricHTTPReqDuration, loadwavev1.ThresholdStat_THRESHOLD_STAT_P95,
+		loadwavev1.ThresholdOp_THRESHOLD_OP_LT, 300)
+	noMatch.Tags = map[string]string{loadwave.LabelName: "DELETE /docs/{id}"}
+
+	results := EvaluateThresholds(store, []*loadwavev1.Threshold{scoped, unscoped, twoTags, noMatch})
+
+	got := results[0]
+	if !got.Evaluated || got.Passed {
+		t.Errorf("scoped p95 < 300 should fail, got %+v", got)
+	}
+	if got.Actual < 390 || got.Actual > 410 {
+		t.Errorf("scoped p95 = %g, want about 400 (merged from both PATCH series)", got.Actual)
+	}
+	if want := "http_req_duration{name:PATCH /docs/{id}} p95 < 300"; got.Description != want {
+		t.Errorf("description = %q, want %q", got.Description, want)
+	}
+	if got.Tags[loadwave.LabelName] != "PATCH /docs/{id}" {
+		t.Errorf("result tags = %v, want the selector", got.Tags)
+	}
+
+	if !results[1].Evaluated || !results[1].Passed {
+		t.Errorf("unscoped p95 < 300 should pass (the GETs dominate), got %+v", results[1])
+	}
+
+	// Every selector tag must match, not any of them.
+	if !results[2].Evaluated || results[2].Actual != 10 {
+		t.Errorf("count of PATCH with status 500 = %+v, want 10", results[2])
+	}
+	if want := "http_req_duration{name:PATCH /docs/{id},status:500} count >= 0"; results[2].Description != want {
+		t.Errorf("description = %q, want %q (tags sorted)", results[2].Description, want)
+	}
+
+	// A selector that matches nothing is "never measured", like a metric
+	// that never appeared, and is not counted as a breach.
+	if results[3].Evaluated || results[3].Passed {
+		t.Errorf("selector matching no series should be unevaluated, got %+v", results[3])
+	}
+	if AnyBreached(results[3:]) {
+		t.Error("an unevaluated scoped threshold must not count as breached")
+	}
+}

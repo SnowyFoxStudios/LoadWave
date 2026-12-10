@@ -7,7 +7,10 @@ import {
   newPair,
   newScenario,
   newStep,
+  newThreshold,
+  thresholdRequest,
   toConfig,
+  withThresholdRequest,
   type Draft,
 } from './model';
 
@@ -17,6 +20,32 @@ function draftWith(mutate: (draft: Draft) => void): Draft {
   mutate(draft);
   return draft;
 }
+
+describe('threshold request scope', () => {
+  it('emits the request name as a tag selector', () => {
+    const draft = draftWith((d) => {
+      const threshold = newThreshold();
+      threshold.tags = withThresholdRequest(threshold, 'PATCH /docs/{id}');
+      d.thresholds = [threshold];
+    });
+    const config = toConfig(draft) as { thresholds: { tags?: Record<string, string> }[] };
+    expect(config.thresholds[0]?.tags).toEqual({ name: 'PATCH /docs/{id}' });
+    expect(toYaml(config)).toContain('PATCH /docs/{id}');
+  });
+
+  it('leaves an unscoped threshold without tags', () => {
+    const config = toConfig(newDraft()) as { thresholds: { tags?: Record<string, string> }[] };
+    expect(config.thresholds[0]?.tags).toBeUndefined();
+  });
+
+  it('clears the request without touching other tags', () => {
+    const threshold = newThreshold();
+    threshold.tags = [newPair('status', '500'), ...withThresholdRequest(threshold, 'GET /')];
+    expect(thresholdRequest(threshold)).toBe('GET /');
+    const cleared = withThresholdRequest(threshold, '');
+    expect(cleared.map((tag) => tag.key)).toEqual(['status']);
+  });
+});
 
 describe('toConfig', () => {
   it('emits a runnable configuration from the default draft', () => {

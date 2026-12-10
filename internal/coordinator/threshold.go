@@ -9,6 +9,7 @@ import (
 
 	loadwavev1 "github.com/SnowyFoxStudios/LoadWave/gen/loadwave/v1"
 	"github.com/SnowyFoxStudios/LoadWave/internal/metrics"
+	"github.com/SnowyFoxStudios/LoadWave/internal/scenario"
 )
 
 // ThresholdResult is one threshold's verdict.
@@ -17,6 +18,10 @@ type ThresholdResult struct {
 	Stat   string  `json:"stat"`
 	Op     string  `json:"op"`
 	Value  float64 `json:"value"`
+
+	// Tags is the threshold's series selector, when it is scoped to one
+	// request name or tag. Empty means the metric across every series.
+	Tags map[string]string `json:"tags,omitempty"`
 
 	// Actual is the observed statistic. Meaningful only when Evaluated.
 	Actual float64 `json:"actual"`
@@ -33,7 +38,8 @@ type ThresholdResult struct {
 	AbortOnFail bool `json:"abortOnFail"`
 
 	// Description renders the assertion for display, e.g.
-	// "http_req_duration p95 < 500".
+	// "http_req_duration p95 < 500", or with a selector
+	// "http_req_duration{name:GET /api} p95 < 500".
 	Description string `json:"description"`
 }
 
@@ -78,11 +84,15 @@ func EvaluateThresholds(store *metrics.Store, thresholds []*loadwavev1.Threshold
 			Stat:        statLabel,
 			Op:          opLabel,
 			Value:       t.GetValue(),
+			Tags:        t.GetTags(),
 			AbortOnFail: t.GetAbortOnFail(),
-			Description: fmt.Sprintf("%s %s %s %g", t.GetMetric(), statLabel, opLabel, t.GetValue()),
+			Description: fmt.Sprintf("%s %s %s %g",
+				scenario.ThresholdTarget(t.GetMetric(), t.GetTags()), statLabel, opLabel, t.GetValue()),
 		}
 
-		summary, found := store.Aggregate(t.GetMetric())
+		// A selector that matches no series lands here as not found, the same
+		// as a metric that was never observed: unevaluated, not passed.
+		summary, found := store.AggregateMatching(t.GetMetric(), t.GetTags())
 		if !found || summary.Count == 0 {
 			results = append(results, result)
 			continue

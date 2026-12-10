@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -144,6 +145,11 @@ type Threshold struct {
 	Op          string  `yaml:"op"`
 	Value       float64 `yaml:"value"`
 	AbortOnFail bool    `yaml:"abortOnFail"`
+
+	// Tags scopes the threshold to the series carrying every one of these
+	// labels, e.g. {name: "PATCH /docs/{id}"} for one request. Empty
+	// evaluates the metric across every series, as before.
+	Tags map[string]string `yaml:"tags,omitempty"`
 }
 
 // Parse reads a configuration from YAML.
@@ -204,6 +210,60 @@ func (c *Config) Validate() error {
 		}
 		if t.Metric == "" {
 			return fmt.Errorf("threshold %d: metric is required", i+1)
+		}
+		if err := t.validateTags(); err != nil {
+			return fmt.Errorf("threshold %d (%s): %w", i+1, t.Metric, err)
+		}
+	}
+	return nil
+}
+
+// String renders the threshold the way --threshold accepts it, with spaces
+// around the comparison for readability: "http_req_duration{name:GET /} p95 < 500".
+func (t Threshold) String() string {
+	return fmt.Sprintf("%s %s %s %g", ThresholdTarget(t.Metric, t.Tags), t.Stat, t.Op, t.Value)
+}
+
+// ThresholdTarget renders a metric and its optional series selector the way
+// the command line accepts it, e.g. "http_req_duration{name:GET /api}".
+// Tags are sorted so the same selector always renders the same way, which
+// matters because the rendering doubles as the threshold's display name.
+func ThresholdTarget(metric string, tags map[string]string) string {
+	if len(tags) == 0 {
+		return metric
+	}
+	keys := make([]string, 0, len(tags))
+	for key := range tags {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	b.WriteString(metric)
+	b.WriteByte('{')
+	for i, key := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(key)
+		b.WriteByte(':')
+		b.WriteString(tags[key])
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// validateTags rejects a selector that could only ever match nothing by
+// accident. An empty key or value is almost always a templating or quoting
+// slip, and a threshold that silently selects no series is reported as
+// unevaluated at the end of a run — too late to notice the typo.
+func (t Threshold) validateTags() error {
+	for key, value := range t.Tags {
+		if strings.TrimSpace(key) == "" {
+			return errors.New("tags: a tag name is empty")
+		}
+		if value == "" {
+			return fmt.Errorf("tags: tag %q has an empty value", key)
 		}
 	}
 	return nil
@@ -362,6 +422,7 @@ func (c *Config) Plan() (*loadwavev1.TestPlan, error) {
 			Op:          op,
 			Value:       t.Value,
 			AbortOnFail: t.AbortOnFail,
+			Tags:        t.Tags,
 		})
 	}
 
