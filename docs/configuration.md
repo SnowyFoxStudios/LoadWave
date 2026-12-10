@@ -35,6 +35,7 @@ http: { ... }
 tags: { ... }
 vars: { ... }
 thresholds: [ ... ]
+stopOnThresholdFailure: false
 scenarios: [ ... ]
 ```
 
@@ -49,6 +50,7 @@ scenarios: [ ... ]
 | `tags` | map | `{}` | Labels attached to every metric the run produces. |
 | `vars` | map | `{}` | Settings handed to the scenarios. See below. |
 | `thresholds` | list | `[]` | Pass/fail assertions. |
+| `stopOnThresholdFailure` | bool | `false` | Let a breached `abortOnFail` threshold stop the run. See [Stopping a run on a breach](#stopping-a-run-on-a-breach). |
 | `scenarios` | list | all registered | What to run. |
 
 ### `workersPerAgent`
@@ -299,6 +301,13 @@ A virtual user is assigned to one scenario for its whole life, not re-drawn
 each iteration. That is what makes per-user state coherent: a user who logged
 in during `OnVUStart` stays logged in.
 
+If `OnVUStart` fails, the slot is not abandoned. It is retried on a fresh
+virtual user — a new cookie jar, so a half-finished login does not leak into
+the next attempt — with exponential backoff from 0.5 s to 30 s, until it
+succeeds or the run ends. Every failed attempt counts in `vu_start_failed`,
+and the dashboard's event log gets one rate-limited event per scenario with
+the latest error. `vus` counts only users that have started.
+
 ### Steps
 
 Each step is either a request or a pause.
@@ -378,7 +387,8 @@ colliding — ids are unique across the whole fleet, not just the process.
 ## `thresholds`
 
 A run that breaches any threshold exits `2`. That is what makes LoadWave usable
-as a CI gate.
+as a CI gate. By default a breach never stops the run early; see
+[Stopping a run on a breach](#stopping-a-run-on-a-breach).
 
 ```yaml
 thresholds:
@@ -394,7 +404,7 @@ thresholds:
 | `stat` | `count`, `rate`, `avg`, `min`, `max`, `p50`, `p90`, `p95`, `p99`, `p999`. |
 | `op` | `<`, `<=`, `>`, `>=`. |
 | `value` | Milliseconds for durations; a fraction of one for rates. |
-| `abortOnFail` | Stop the run immediately on breach rather than only failing at the end. |
+| `abortOnFail` | Marks the threshold as one whose breach may stop the run. Takes effect only with `stopOnThresholdFailure: true`; otherwise the breach is reported and the run continues. |
 | `tags` | Optional. Only series carrying every one of these tags count, e.g. `{ name: "GET /" }`. |
 
 Thresholds are evaluated against **whole-run** aggregates, because that is the
@@ -438,8 +448,52 @@ names in the report's request table. Tag names and values must not be empty.
 The threshold's display name in the report, the dashboard and the event log
 carries the selector: `http_req_duration{name:PATCH /docs/{id}} p95 < 300`.
 
-`abortOnFail` is for conditions where finishing teaches you nothing — an error
-rate of 25% means the environment is broken, not slow.
+### Stopping a run on a breach
+
+By default, **thresholds never stop a run**, not even one marked
+`abortOnFail`. A breach is evaluated every second, shown live in the
+dashboard, recorded in the report and fails the run with exit code `2`, but
+the run finishes its profile. A run cut short has measured less than it was
+asked to, and the second half of a run is often exactly what you want to look
+at.
+
+To let a breach stop the run, opt in, in the file or on the command line:
+
+```yaml
+stopOnThresholdFailure: true
+
+thresholds:
+  - { metric: http_req_duration, stat: p95, op: "<", value: 500 }
+  - { metric: http_req_failed, stat: rate, op: "<", value: 0.25, abortOnFail: true }
+```
+
+```sh
+loadwave run test.yaml --stop-on-threshold-failure
+```
+
+The dashboard's builder has the same switch, "Stop the run when an abort
+threshold fails".
+
+| `stopOnThresholdFailure` | Threshold has `abortOnFail` | On breach |
+| ------------------------ | --------------------------- | --------- |
+| `false` (default) | either | Reported, exit `2`; the run finishes. |
+| `true` | no | Reported, exit `2`; the run finishes. |
+| `true` | yes | The run is stopped gracefully, then exit `2`. |
+
+So with the switch on, `abortOnFail` still decides **which** thresholds may
+stop a run; the rest only fail it. `abortOnFail` is for conditions where
+finishing teaches you nothing — an error rate of 25% means the environment is
+broken, not slow.
+
+Either way it happens once. A stop is recorded once in the event log, however
+long the in-flight iterations take to wind down, and an `abortOnFail` breach
+that is let through because the switch is off is announced once, saying so.
+The dashboard's Thresholds panel and `loadwave validate` both say which policy
+a run has before anything breaches.
+
+> **Changed in v0.2.0.** Before, `abortOnFail` stopped the run on its own. A
+> configuration that relied on that now needs `stopOnThresholdFailure: true`
+> (or `--stop-on-threshold-failure`) to keep the old behaviour.
 
 ---
 
@@ -457,7 +511,7 @@ loadwave run --url https://example.com --vus 50 --duration 30s   # no file at al
 ```
 --url, --name, --vus, --duration, --stages, --iterations, --rate,
 --workers, --graceful-stop, --tag, --var, --scenario, --threshold,
---insecure, --header, --timeout
+--stop-on-threshold-failure, --insecure, --header, --timeout
 ```
 
 `--var` takes `name=value` and is repeatable. Unlike `--tag`, its value may

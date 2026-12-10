@@ -18,6 +18,7 @@ rates are fractions of one.
 | `http_req_connecting` | trend | TCP setup. Recorded only on a fresh connection. |
 | `http_req_tls_handshaking` | trend | TLS handshake. Fresh connections only. |
 | `http_req_failed` | rate | Share of requests judged unsuccessful. |
+| `http_reqs_cancelled` | counter | Requests and WebSocket dials cut off because the run ended or a ramp-down stopped their VU. Discarded: not in `http_reqs`, `http_req_failed` or the failure list. |
 | `http_req_bytes_in` / `_out` | counter | Bytes read and written. |
 | `iterations` | counter | Completed scenario iterations. |
 | `iteration_duration` | trend | One iteration, **excluding** think time. |
@@ -31,6 +32,15 @@ rates are fractions of one.
 | `ws_connect_failed` | rate | Share of WebSocket dials that failed. A refused upgrade has `error=handshake` and the server's `status`. |
 | `ws_msgs_sent` / `_received` | counter | WebSocket messages written and read through the helper. |
 | `ws_session_duration` | trend | How long a WebSocket stayed open, recorded on `Close`. |
+
+### WebSockets have their own section
+
+The `ws_*` metrics are not requests, so they stay out of the per-request table,
+where a WebSocket could only show as a row of empty columns. The HTML report,
+the dashboard and the terminal summary give them a section of their own, one
+row per connection name: sessions opened, connect p95, connect failure rate,
+messages sent and received, and session duration p95. In the snapshot JSON
+(`--out`, `GET /api/v1/runs/{id}`) the same rows are under `webSockets`.
 
 ### `http_req_duration` versus `http_req_waiting`
 
@@ -51,6 +61,14 @@ connection — their `count` is deliberately lower than `http_reqs`.
 By default, a transport error or a status of 400 or above. A step's `expect`
 list overrides that, so a scenario probing for a 404 is not charged a failure
 for finding one.
+
+A request cut off because **LoadWave** stopped it is not a failure either. When
+a run ends, or a ramp-down retires a virtual user, in-flight requests are
+cancelled; the server did nothing wrong, so they are discarded and counted in
+`http_reqs_cancelled` instead, and the iteration they interrupted is not
+counted in `iterations` or `iteration_failed`. A request that runs past its
+own or the client's timeout **is** a failure, and so is one cancelled by the
+scenario's own context.
 
 An HTTP 500 is **not** a transport error. At load-test altitude it is a
 successful exchange with a bad status — the scenario gets the response and can
