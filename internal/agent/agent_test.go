@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +39,18 @@ func fakeWorker(args []string) int {
 	}
 	signal.Ignore(os.Interrupt)
 
+	// Tell the test that SIGINT is now ignored. Until then the agent's
+	// interrupt would kill this process through Go's default handler, which
+	// is a startup race in the test rather than the behaviour under test.
+	for _, arg := range args {
+		if dir, ok := strings.CutPrefix(arg, readyDirFlag); ok {
+			name := filepath.Join(dir, strconv.Itoa(os.Getpid()))
+			if err := os.WriteFile(name, nil, 0o600); err != nil {
+				return 5
+			}
+		}
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	go worker.CancelOnEOF(os.Stdin, cancel)
 
@@ -47,6 +60,25 @@ func fakeWorker(args []string) int {
 	case <-time.After(time.Minute):
 		return 4 // never told to stop
 	}
+}
+
+// readyDirFlag points a fake worker at the directory where it announces that
+// it is ready to be stopped.
+const readyDirFlag = "--test-ready-dir="
+
+// awaitFakeWorkersReady waits until n fake workers have announced themselves
+// in dir.
+func awaitFakeWorkersReady(t *testing.T, dir string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		entries, err := os.ReadDir(dir)
+		if err == nil && len(entries) >= n {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("fake workers did not become ready within 30s")
 }
 
 // syncBuffer is a log sink safe for the agent's concurrent goroutines.
@@ -71,11 +103,13 @@ func TestTerminateWorkersStopsThemThroughStdin(t *testing.T) {
 	t.Parallel()
 
 	var logs syncBuffer
+	readyDir := t.TempDir()
 	a, err := New(Config{
 		NodeID:            "agent-under-test",
 		CoordinatorTarget: "127.0.0.1:1", // never dialled: Run is not called
 		Executable:        os.Args[0],
 		SocketPath:        filepath.Join(t.TempDir(), "agent.sock"),
+		WorkerArgs:        []string{readyDirFlag + readyDir},
 		Logger:            slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if err != nil {
@@ -94,6 +128,8 @@ func TestTerminateWorkersStopsThemThroughStdin(t *testing.T) {
 		procs = append(procs, p)
 	}
 	a.mu.Unlock()
+
+	awaitFakeWorkersReady(t, readyDir, len(procs))
 
 	started := time.Now()
 	a.terminateWorkers()
