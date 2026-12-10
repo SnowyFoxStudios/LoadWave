@@ -68,5 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per scenario every few seconds), and retried on a fresh VU with exponential
   backoff until the target VU count is reached. `vus` now only counts users
   that have started.
+- On Windows every run ended with a 30-second stall: the agent stopped its
+  workers with an interrupt signal Windows cannot deliver, logged "could not
+  interrupt worker", waited out the stop timeout and then killed them. Agents
+  now hold each worker's stdin and close it to ask for a graceful stop (the
+  worker is started with `--stop-on-stdin-eof`), which works on every
+  platform; Unix still receives SIGINT as well. A worker whose agent dies now
+  exits too, instead of lingering as an orphan.
 
 [Unreleased]: https://github.com/SnowyFoxStudios/LoadWave/compare/main...HEAD
