@@ -53,6 +53,16 @@
 // shared. HTTPClient.Cookies, SetCookies and ClearCookies inspect, seed and
 // reset the jar; HTTPOptions.DisableCookies turns it off.
 //
+// # Starting and stopping
+//
+// A scenario's OnVUStart runs once per virtual user. If it fails, the slot is
+// retried on a fresh VU, with a fresh cookie jar, after an exponential
+// backoff, until it succeeds or the run ends; each failure is counted in
+// vu_start_failed. Requests in flight when the engine cancels a VU's context,
+// because the run ended or a ramp-down retired it, are discarded rather than
+// recorded as failures, and counted in http_reqs_cancelled instead. A request
+// that runs out of its own time is still a failure.
+//
 // # Settings
 //
 // The configuration's vars block, with any --var flags applied over it, reaches

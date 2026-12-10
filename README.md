@@ -189,8 +189,9 @@ pass through it costs. Click any line, or any row of the Requests table, to
 highlight it; the rest dim rather than disappear, and several can be
 highlighted at once to compare them.
 
-Below the charts: a per-endpoint breakdown, threshold verdicts, agent health,
-an event log, and a **Failed requests** panel giving each failure's status
+Below the charts: a per-endpoint breakdown, a WebSocket section when the run
+opened any, threshold verdicts (with whether a breach will stop this run),
+agent health, an event log, and a **Failed requests** panel giving each failure's status
 code and an excerpt of what the server actually said. Runs can be started,
 stopped and rescaled while they are in flight — rescaling takes a ramp, so
 raising the target introduces the new users over a period rather than
@@ -326,10 +327,18 @@ logout and re-login flows, `vu.HTTP().Cookies(url)` shows what the user would
 send, `vu.HTTP().SetCookies(url, ...)` seeds a session obtained elsewhere, and
 `vu.HTTP().ClearCookies()` signs that one user out.
 
+Settings that vary per environment go in the configuration's `vars:` block,
+or on the command line with `--var tenant=acme`, and reach every worker with
+the plan: `vu.Var("tenant")` in a scenario, `loadwave.VarsFrom(ctx)` in
+`Setup` and `Teardown`. If `OnVUStart` fails, the user is retried with backoff
+on a fresh VU rather than abandoned, and each failure counts in
+`vu_start_failed`.
+
 Applications with live connections can hold one open per user:
 `vu.WS().Dial(ctx, "/ws", loadwave.WSDialOptions{})` performs the handshake
 through the same client, so the session cookie and run-wide headers go along,
-and records connect time, failures and message counts as `ws_*` metrics.
+and records connect time, failures and message counts as `ws_*` metrics,
+which the report and dashboard show in a WebSocket section of their own.
 
 Because the scenarios are compiled in, every host in the fleet is provably
 running the same test. See [`examples/checkout`](examples/checkout) for a
@@ -377,6 +386,13 @@ func TestCheckout(t *testing.T) {
 
 The distinction between `1` and `2` is deliberate: "the tool broke" and "the
 service was too slow" call for very different responses from a pipeline.
+
+A breached threshold fails the run but, by default, never stops it early, so
+the results always cover the whole profile. To stop on a breach of a threshold
+marked `abortOnFail: true`, set `stopOnThresholdFailure: true` or pass
+`--stop-on-threshold-failure`. A threshold can also be scoped to one request:
+`tags: { name: "POST /login" }` in YAML, or
+`--threshold 'http_req_duration{name:POST /login}:p95<300'`.
 
 ---
 

@@ -150,10 +150,21 @@ warning: 12 metric batches arrived too late to be counted; check clock skew betw
 | **An agent comes back** | It reuses its node id, so the coordinator replaces the stale session rather than counting the host twice, and gives it a share of the run in progress. |
 | **A new agent joins mid-run** | Put to work immediately. Scaling a running test out is just starting another agent. |
 | **A worker process dies** | Its agent redistributes to the surviving workers on that host. Logged and surfaced in the dashboard. |
+| **An agent process dies** | Its workers see their stdin — a pipe the agent holds — close, and exit instead of lingering as orphans still generating load. |
 | **The coordinator restarts** | Agents reconnect on a jittered backoff. The run's state is lost — runs are in-memory only. |
 
 Every one of these is recorded in the event log, so a result that looks strange
 can be traced to the fleet changing shape underneath it.
+
+Stopping works the same way on every platform. An agent asks its workers to
+exit by closing their stdin, which Windows, unlike a signal, can deliver to a
+child process, so a run on Windows agents ends as soon as the work is done
+rather than after a 30-second stop timeout. Unix workers also get SIGINT, so a
+worker started by an older agent binary still stops.
+
+Thresholds are evaluated on the coordinator, so whether a breach may stop the
+run (`stopOnThresholdFailure`) travels to it in the plan with everything
+else; agents and workers need no setting of their own.
 
 ### What this costs you
 

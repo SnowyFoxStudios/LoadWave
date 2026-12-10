@@ -179,7 +179,12 @@ A graceful stop cascades, and **each tier waits**:
 
 1. The coordinator broadcasts the stop and marks the run stopping.
 2. Each agent forwards it to its workers, then waits for them to report
-   finishing — it does **not** kill them straight away.
+   finishing — it does **not** kill them straight away. When the run is over
+   it asks each worker process to exit by closing the worker's stdin, a pipe
+   it holds for exactly this (workers are started with
+   `--stop-on-stdin-eof`). That is the one request Windows can deliver to a
+   child process; Unix workers also get SIGINT. It also means a worker whose
+   agent dies sees its stdin close and exits rather than lingering.
 3. Each worker asks its engine to stop; the engine lets in-flight iterations
    finish within the grace budget before cancelling.
 4. Workers report a terminal phase; agents fold those into one phase each and
@@ -190,6 +195,19 @@ A graceful stop cascades, and **each tier waits**:
 The CLI then waits a moment longer before reading the results, so the final
 metric buckets have closed. Without that, every run would quietly lose its last
 second.
+
+Requests still in flight when a VU's context is cancelled are **discarded**,
+not recorded as failures: they are counted in `http_reqs_cancelled` and the
+iteration they interrupted is dropped. The server never saw anything go
+wrong, and charging it a status-0 failure for each would turn every stop into
+a spike on the error chart.
+
+What can start a stop: an operator (CLI interrupt, dashboard, API), the load
+profile ending, or a threshold. The last only happens when the plan has
+`stop_on_threshold_failure` set and a threshold marked `abort_on_fail`
+breaches. The coordinator, which evaluates thresholds, latches that stop so
+it is requested and logged once. Without the setting a breach fails the run
+but never stops it.
 
 ---
 
