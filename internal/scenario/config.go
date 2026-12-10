@@ -62,6 +62,12 @@ type Config struct {
 	Tags       map[string]string `yaml:"tags,omitempty"`
 	Thresholds []Threshold       `yaml:"thresholds,omitempty"`
 
+	// Vars are settings handed to the run's scenarios: to Go code through
+	// VU.Var and loadwave.VarsFrom, and to declarative steps as ${name}
+	// placeholders, where a scenario's own vars take precedence. `--var`
+	// overrides them from the command line.
+	Vars map[string]string `yaml:"vars,omitempty"`
+
 	// WorkersPerAgent is how many worker processes each agent should spawn.
 	// Zero lets each agent decide from its own core count.
 	WorkersPerAgent int `yaml:"workersPerAgent,omitempty"`
@@ -175,6 +181,12 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("scenario %q is defined more than once", s.Name)
 		}
 		seen[s.Name] = struct{}{}
+	}
+
+	for name := range c.Vars {
+		if err := ValidateVarName(name); err != nil {
+			return fmt.Errorf("vars: %w", err)
+		}
 	}
 
 	if c.BetweenRequests != "" {
@@ -321,6 +333,7 @@ func (c *Config) Plan() (*loadwavev1.TestPlan, error) {
 		Load:            load,
 		Tags:            c.Tags,
 		WorkersPerAgent: workers,
+		Vars:            c.Vars,
 	}
 
 	for _, s := range c.Scenarios {
@@ -373,14 +386,33 @@ func (c *Config) Plan() (*loadwavev1.TestPlan, error) {
 // is enough for a run whose scenarios are all compiled into the binary.
 func FromPlan(plan *loadwavev1.TestPlan) (*Config, error) {
 	if len(plan.GetConfigYaml()) == 0 {
-		return &Config{Name: plan.GetName(), BaseURL: plan.GetBaseUrl()}, nil
+		return &Config{Name: plan.GetName(), BaseURL: plan.GetBaseUrl(), Vars: plan.GetVars()}, nil
 	}
 
 	cfg, err := Parse(plan.GetConfigYaml())
 	if err != nil {
 		return nil, fmt.Errorf("recover configuration from plan: %w", err)
 	}
+	// The plan's own field wins over the embedded YAML. Plan writes both
+	// from the same map, so they only differ when something assembled or
+	// amended the plan programmatically, and then the field is what it meant.
+	if vars := plan.GetVars(); len(vars) > 0 {
+		cfg.Vars = vars
+	}
 	return cfg, nil
+}
+
+// ValidateVarName rejects a variable name that a ${name} placeholder could
+// never refer to, so that a typo surfaces when the configuration is loaded
+// rather than as a request carrying an empty string.
+func ValidateVarName(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("a variable name cannot be empty")
+	}
+	if strings.ContainsAny(name, "${} \t\r\n") {
+		return fmt.Errorf("variable name %q cannot contain spaces, $, { or }", name)
+	}
+	return nil
 }
 
 // BetweenRequestsPause resolves the run's pacing, default included.

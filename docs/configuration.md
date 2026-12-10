@@ -33,6 +33,7 @@ betweenRequests: 1s-3s
 load: { ... }
 http: { ... }
 tags: { ... }
+vars: { ... }
 thresholds: [ ... ]
 scenarios: [ ... ]
 ```
@@ -46,6 +47,7 @@ scenarios: [ ... ]
 | `load` | object | required | The shape of the load over time. |
 | `http` | object | `{}` | HTTP client settings. |
 | `tags` | map | `{}` | Labels attached to every metric the run produces. |
+| `vars` | map | `{}` | Settings handed to the scenarios. See below. |
 | `thresholds` | list | `[]` | Pass/fail assertions. |
 | `scenarios` | list | all registered | What to run. |
 
@@ -110,6 +112,45 @@ is. It is also interruptible, so a stopping run does not sit through everyone's
 pause.
 
 `loadwave validate` prints the effective value, so it is never left implicit.
+
+### `vars`
+
+Settings for the run's scenarios: which tenant to use, how big a document to
+write, whether a feature is switched on. They let one compiled binary be
+pointed at different environments without a rebuild, and unlike environment
+variables they travel with the plan, so a worker on another host sees exactly
+what the operator set.
+
+```yaml
+vars:
+  tenant: acme
+  docSize: "4096"
+  projectIds: "12,15,31"
+```
+
+Values are strings — quote anything YAML would otherwise read as a number or a
+boolean — and names cannot contain spaces, `$`, `{` or `}`. `--var name=value`
+overrides one from the command line, and may be repeated.
+
+Go scenarios read them from the VU, or from the context in `Setup` and
+`Teardown`, which run before any VU exists:
+
+```go
+func run(ctx context.Context, vu *loadwave.VU) error {
+    tenant := vu.Var("tenant")                    // "" when unset
+    size, ok := vu.LookupVar("docSize")           // tells unset from empty
+    ...
+}
+
+func setup(ctx context.Context) error {
+    tenant := loadwave.VarsFrom(ctx).Get("tenant")
+    ...
+}
+```
+
+Declarative steps see them as `${name}` placeholders, alongside the scenario's
+own `vars`. A scenario's own declaration wins over the run-wide one of the same
+name; a `--var` wins over both.
 
 ---
 
@@ -382,9 +423,12 @@ loadwave run --url https://example.com --vus 50 --duration 30s   # no file at al
 
 ```
 --url, --name, --vus, --duration, --stages, --iterations, --rate,
---workers, --graceful-stop, --tag, --scenario, --threshold,
+--workers, --graceful-stop, --tag, --var, --scenario, --threshold,
 --insecure, --header, --timeout
 ```
+
+`--var` takes `name=value` and is repeatable. Unlike `--tag`, its value may
+contain commas: `--var projectIds=12,15,31` sets one setting, not three.
 
 Two more control the output rather than the run:
 

@@ -68,6 +68,10 @@ type Config struct {
 
 	// Shard identifies this node's slice of shared fixtures.
 	Shard loadwave.Shard
+
+	// Vars are the run's settings for Go scenarios. Every hook's context
+	// carries them (loadwave.VarsFrom), and every VU exposes them (VU.Var).
+	Vars loadwave.Vars
 }
 
 // group is the set of virtual users assigned to one scenario.
@@ -277,6 +281,10 @@ func (e *Engine) elapsed() time.Duration {
 // failing, say. A load test full of HTTP 500s is a successful run with a bad
 // result, and the distinction matters to anything scripting this.
 func (e *Engine) Run(ctx context.Context) error {
+	// Attached once, here, so that Setup, Teardown and every VU hook derive
+	// from a context that carries the run's settings.
+	ctx = loadwave.WithVars(ctx, e.cfg.Vars)
+
 	hardCtx, hardCancel := context.WithCancel(ctx)
 	defer hardCancel()
 
@@ -428,6 +436,7 @@ func (e *Engine) startVU(ctx context.Context, g *group) {
 		HTTP:     e.cfg.HTTP.New(),
 		Logger:   e.log,
 		Tags:     e.planTags,
+		Vars:     e.cfg.Vars,
 	})
 
 	handle := &vuHandle{id: id, soft: softCancel, hard: hardCancel}

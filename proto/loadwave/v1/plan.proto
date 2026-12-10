@@ -123,4 +123,10 @@ message TestPlan {
   // protobuf — and have to keep the two in step forever — the original
   // source travels with the plan and each worker parses it locally.
   bytes config_yaml = 8;
+
+  // Settings for Go scenarios, from the configuration's `vars` block and
+  // any --var overrides. Carried as a field of its own rather than left
+  // inside config_yaml so that a plan assembled programmatically, with no
+  // YAML behind it, can still hand its scenarios their settings.
+  map<string, string> vars = 9;
 }

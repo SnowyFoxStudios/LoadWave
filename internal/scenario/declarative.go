@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -398,7 +399,7 @@ func (c *Config) BuildScenarios(registry *loadwave.Registry) error {
 			steps = append(steps, compiled)
 		}
 
-		runner := &declarative{name: cfg.Name, vars: cfg.Vars, steps: steps}
+		runner := &declarative{name: cfg.Name, vars: mergeVars(c.Vars, cfg.Vars), steps: steps}
 		if err := registry.Register(loadwave.Scenario{
 			Name:        cfg.Name,
 			Weight:      cfg.Weight,
@@ -435,12 +436,24 @@ func (c *Config) registerDefaultScenario(registry *loadwave.Registry) error {
 		return err
 	}
 
-	runner := &declarative{name: DefaultScenarioName, steps: []*step{compiled}}
+	runner := &declarative{name: DefaultScenarioName, vars: c.Vars, steps: []*step{compiled}}
 	return registry.Register(loadwave.Scenario{
 		Name:        DefaultScenarioName,
 		Description: "Synthesised from --url: a single GET.",
 		Run:         runner.run,
 	})
+}
+
+// mergeVars layers a scenario's own vars over the run-wide ones. The more
+// specific declaration wins, as it would in any nested scope.
+func mergeVars(run, scenario map[string]string) map[string]string {
+	if len(run) == 0 {
+		return scenario
+	}
+	merged := make(map[string]string, len(run)+len(scenario))
+	maps.Copy(merged, run)
+	maps.Copy(merged, scenario)
+	return merged
 }
 
 // declarative executes a compiled step list.

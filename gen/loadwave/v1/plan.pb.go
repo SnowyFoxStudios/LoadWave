@@ -525,7 +525,12 @@ type TestPlan struct {
 	// scenario. Rather than mirror the whole configuration schema into
 	// protobuf — and have to keep the two in step forever — the original
 	// source travels with the plan and each worker parses it locally.
-	ConfigYaml    []byte `protobuf:"bytes,8,opt,name=config_yaml,json=configYaml,proto3" json:"config_yaml,omitempty"`
+	ConfigYaml []byte `protobuf:"bytes,8,opt,name=config_yaml,json=configYaml,proto3" json:"config_yaml,omitempty"`
+	// Settings for Go scenarios, from the configuration's `vars` block and
+	// any --var overrides. Carried as a field of its own rather than left
+	// inside config_yaml so that a plan assembled programmatically, with no
+	// YAML behind it, can still hand its scenarios their settings.
+	Vars          map[string]string `protobuf:"bytes,9,rep,name=vars,proto3" json:"vars,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -616,6 +621,13 @@ func (x *TestPlan) GetConfigYaml() []byte {
 	return nil
 }
 
+func (x *TestPlan) GetVars() map[string]string {
+	if x != nil {
+		return x.Vars
+	}
+	return nil
+}
+
 var File_loadwave_v1_plan_proto protoreflect.FileDescriptor
 
 const file_loadwave_v1_plan_proto_rawDesc = "" +
@@ -642,7 +654,7 @@ const file_loadwave_v1_plan_proto_rawDesc = "" +
 	"\x04stat\x18\x02 \x01(\x0e2\x1a.loadwave.v1.ThresholdStatR\x04stat\x12(\n" +
 	"\x02op\x18\x03 \x01(\x0e2\x18.loadwave.v1.ThresholdOpR\x02op\x12\x14\n" +
 	"\x05value\x18\x04 \x01(\x01R\x05value\x12\"\n" +
-	"\rabort_on_fail\x18\x05 \x01(\bR\vabortOnFail\"\x92\x03\n" +
+	"\rabort_on_fail\x18\x05 \x01(\bR\vabortOnFail\"\x80\x04\n" +
 	"\bTestPlan\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
 	"\bbase_url\x18\x02 \x01(\tR\abaseUrl\x12,\n" +
@@ -654,8 +666,12 @@ const file_loadwave_v1_plan_proto_rawDesc = "" +
 	"\x04tags\x18\x06 \x03(\v2\x1f.loadwave.v1.TestPlan.TagsEntryR\x04tags\x12*\n" +
 	"\x11workers_per_agent\x18\a \x01(\rR\x0fworkersPerAgent\x12\x1f\n" +
 	"\vconfig_yaml\x18\b \x01(\fR\n" +
-	"configYaml\x1a7\n" +
+	"configYaml\x123\n" +
+	"\x04vars\x18\t \x03(\v2\x1f.loadwave.v1.TestPlan.VarsEntryR\x04vars\x1a7\n" +
 	"\tTagsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a7\n" +
+	"\tVarsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*l\n" +
 	"\fExecutorType\x12\x1d\n" +
@@ -695,7 +711,7 @@ func file_loadwave_v1_plan_proto_rawDescGZIP() []byte {
 }
 
 var file_loadwave_v1_plan_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_loadwave_v1_plan_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_loadwave_v1_plan_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_loadwave_v1_plan_proto_goTypes = []any{
 	(ExecutorType)(0),           // 0: loadwave.v1.ExecutorType
 	(ThresholdStat)(0),          // 1: loadwave.v1.ThresholdStat
@@ -706,25 +722,27 @@ var file_loadwave_v1_plan_proto_goTypes = []any{
 	(*Threshold)(nil),           // 6: loadwave.v1.Threshold
 	(*TestPlan)(nil),            // 7: loadwave.v1.TestPlan
 	nil,                         // 8: loadwave.v1.TestPlan.TagsEntry
-	(*durationpb.Duration)(nil), // 9: google.protobuf.Duration
+	nil,                         // 9: loadwave.v1.TestPlan.VarsEntry
+	(*durationpb.Duration)(nil), // 10: google.protobuf.Duration
 }
 var file_loadwave_v1_plan_proto_depIdxs = []int32{
-	9,  // 0: loadwave.v1.Stage.duration:type_name -> google.protobuf.Duration
+	10, // 0: loadwave.v1.Stage.duration:type_name -> google.protobuf.Duration
 	0,  // 1: loadwave.v1.LoadProfile.executor:type_name -> loadwave.v1.ExecutorType
-	9,  // 2: loadwave.v1.LoadProfile.duration:type_name -> google.protobuf.Duration
+	10, // 2: loadwave.v1.LoadProfile.duration:type_name -> google.protobuf.Duration
 	3,  // 3: loadwave.v1.LoadProfile.stages:type_name -> loadwave.v1.Stage
-	9,  // 4: loadwave.v1.LoadProfile.graceful_stop:type_name -> google.protobuf.Duration
+	10, // 4: loadwave.v1.LoadProfile.graceful_stop:type_name -> google.protobuf.Duration
 	1,  // 5: loadwave.v1.Threshold.stat:type_name -> loadwave.v1.ThresholdStat
 	2,  // 6: loadwave.v1.Threshold.op:type_name -> loadwave.v1.ThresholdOp
 	4,  // 7: loadwave.v1.TestPlan.load:type_name -> loadwave.v1.LoadProfile
 	5,  // 8: loadwave.v1.TestPlan.scenarios:type_name -> loadwave.v1.ScenarioRef
 	6,  // 9: loadwave.v1.TestPlan.thresholds:type_name -> loadwave.v1.Threshold
 	8,  // 10: loadwave.v1.TestPlan.tags:type_name -> loadwave.v1.TestPlan.TagsEntry
-	11, // [11:11] is the sub-list for method output_type
-	11, // [11:11] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	9,  // 11: loadwave.v1.TestPlan.vars:type_name -> loadwave.v1.TestPlan.VarsEntry
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_loadwave_v1_plan_proto_init() }
@@ -738,7 +756,7 @@ func file_loadwave_v1_plan_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_loadwave_v1_plan_proto_rawDesc), len(file_loadwave_v1_plan_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

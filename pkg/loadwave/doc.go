@@ -53,6 +53,13 @@
 // shared. HTTPClient.Cookies, SetCookies and ClearCookies inspect, seed and
 // reset the jar; HTTPOptions.DisableCookies turns it off.
 //
+// # Settings
+//
+// The configuration's vars block, with any --var flags applied over it, reaches
+// every worker with the plan. VU.Var and VU.LookupVar read a setting inside a
+// scenario; VarsFrom reads them from the context handed to Setup and Teardown,
+// which have no VU.
+//
 // # WebSockets
 //
 // VU.WS dials WebSocket connections through the VU's HTTP client, so the

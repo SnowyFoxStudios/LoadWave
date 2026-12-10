@@ -66,6 +66,10 @@ type VU struct {
 	log     *slog.Logger
 	baseTag Labels
 
+	// vars are the run's settings, shared read-only with every other VU on
+	// the process.
+	vars Vars
+
 	// state carries per-VU scenario data across iterations, populated by
 	// OnVUStart. Lazily allocated: most scenarios never use it.
 	state map[string]any
@@ -104,6 +108,9 @@ type VUConfig struct {
 	// Tags are attached to every metric this VU emits, on top of the
 	// automatic scenario tag.
 	Tags Labels
+	// Vars are the run's settings, read through VU.Var. Shared, not copied:
+	// the VU only ever reads them.
+	Vars Vars
 }
 
 // NewVU constructs a virtual user.
@@ -140,6 +147,7 @@ func NewVU(cfg VUConfig) *VU {
 		log:      log.With("vu", cfg.ID, "scenario", cfg.Scenario),
 		baseTag:  base,
 		iterTag:  base,
+		vars:     cfg.Vars,
 	}
 	if vu.http != nil {
 		vu.http.attach(vu)

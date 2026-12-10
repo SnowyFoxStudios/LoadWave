@@ -243,6 +243,7 @@ func (w *Worker) build(msg *loadwavev1.StartRun) (*activeRun, error) {
 			Index: msg.GetShardIndex(),
 			Count: msg.GetShardCount(),
 		},
+		Vars: cfg.Vars,
 	})
 	if err != nil {
 		httpFactory.Close()

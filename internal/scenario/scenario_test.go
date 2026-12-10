@@ -785,3 +785,121 @@ http: { disableCookies: true }
 		t.Error("disableCookies: true was lost on the way to the worker")
 	}
 }
+
+func TestVarsTravelToTheWorker(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := scenario.Parse([]byte(`
+baseURL: https://example.com
+load: { executor: constant-vus, vus: 1, duration: 1s }
+vars:
+  tenant: acme
+  ids: "1,2,3"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	plan, err := cfg.Plan()
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if got := plan.GetVars()["tenant"]; got != "acme" {
+		t.Errorf("plan vars[tenant] = %q, want acme", got)
+	}
+
+	recovered, err := scenario.FromPlan(plan)
+	if err != nil {
+		t.Fatalf("FromPlan: %v", err)
+	}
+	if got := recovered.Vars["ids"]; got != "1,2,3" {
+		t.Errorf("recovered vars[ids] = %q, want 1,2,3", got)
+	}
+
+	// A plan built in code, with no YAML behind it, still carries them.
+	bare, err := scenario.FromPlan(&loadwavev1.TestPlan{Vars: map[string]string{"tenant": "beta"}})
+	if err != nil {
+		t.Fatalf("FromPlan without YAML: %v", err)
+	}
+	if got := bare.Vars["tenant"]; got != "beta" {
+		t.Errorf("vars from a YAML-less plan = %q, want beta", got)
+	}
+
+	// And when both exist, the plan's own field is the authority.
+	plan.Vars = map[string]string{"tenant": "override"}
+	amended, err := scenario.FromPlan(plan)
+	if err != nil {
+		t.Fatalf("FromPlan amended: %v", err)
+	}
+	if got := amended.Vars["tenant"]; got != "override" {
+		t.Errorf("amended plan vars[tenant] = %q, want override", got)
+	}
+}
+
+func TestVarsRejectNamesNoPlaceholderCouldUse(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{`""`, `"two words"`, `"a}b"`, `"$x"`} {
+		_, err := scenario.Parse([]byte(`
+load: { executor: constant-vus, vus: 1, duration: 1s }
+vars:
+  ` + name + `: value
+`))
+		if err == nil {
+			t.Errorf("var name %s was accepted", name)
+		}
+	}
+}
+
+func TestDeclarativeStepsSeeRunVars(t *testing.T) {
+	t.Parallel()
+
+	var requested []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = append(requested, r.URL.RequestURI())
+	}))
+	t.Cleanup(server.Close)
+
+	cfg, err := scenario.Parse([]byte(`
+load: { executor: constant-vus, vus: 1, iterations: 1 }
+vars:
+  tenant: acme
+  region: eu
+scenarios:
+  - name: browse
+    vars:
+      region: us
+    steps:
+      - get: /t/${tenant}/${region}
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	registry := loadwave.NewRegistry()
+	if err := cfg.BuildScenarios(registry); err != nil {
+		t.Fatalf("BuildScenarios: %v", err)
+	}
+	built, _ := registry.Lookup("browse")
+
+	options := cfg.HTTPOptions()
+	options.BaseURL = server.URL
+	options.NoBetweenRequests = true
+	factory, err := loadwave.NewHTTPClientFactory(options)
+	if err != nil {
+		t.Fatalf("NewHTTPClientFactory: %v", err)
+	}
+	t.Cleanup(factory.Close)
+
+	vu := loadwave.NewVU(loadwave.VUConfig{ID: 1, Scenario: "browse", HTTP: factory.New()})
+	t.Cleanup(func() { _ = vu.Close() })
+	vu.BeginIteration(0)
+	if err := built.Run(context.Background(), vu); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// The run-wide tenant reaches the step; the scenario's own region
+	// shadows the run-wide one.
+	if len(requested) != 1 || requested[0] != "/t/acme/us" {
+		t.Errorf("requested %v, want [/t/acme/us]", requested)
+	}
+}
