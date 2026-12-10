@@ -686,6 +686,10 @@ func (c *HTTPClient) record(name string, req *Request, resp *Response) {
 	if c.vu == nil {
 		return
 	}
+	if c.vu.cancelledByStop(resp.Err) {
+		c.vu.discardRequest(name, req.Method)
+		return
+	}
 	rec := c.vu.Metrics()
 
 	labels := c.vu.Labels().

@@ -84,6 +84,10 @@ const (
 	MetricHTTPReqBytesIn = "http_req_bytes_in"
 	// MetricHTTPReqBytesOut counts request bytes written.
 	MetricHTTPReqBytesOut = "http_req_bytes_out"
+	// MetricHTTPReqsCancelled counts requests and WebSocket dials discarded
+	// because LoadWave stopped the VU while they were in flight. They appear
+	// in no other http_req_* or ws_* metric.
+	MetricHTTPReqsCancelled = "http_reqs_cancelled"
 
 	// MetricChecks is the share of checks that passed.
 	MetricChecks = "checks"

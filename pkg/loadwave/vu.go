@@ -5,6 +5,7 @@ package loadwave
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -74,11 +75,20 @@ type VU struct {
 	// OnVUStart. Lazily allocated: most scenarios never use it.
 	state map[string]any
 
+	// runCtx is the context the engine runs this VU with. Its cancellation is
+	// LoadWave stopping the VU, which is how stopping() tells an error the
+	// stop caused from one the system under test caused.
+	runCtx context.Context
+
 	// Mutable per-iteration bookkeeping.
 	iteration int
 	iterTag   Labels
 	thinkTime time.Duration
 	failed    bool
+	// interrupted is set when a request in this iteration was cut off by the
+	// VU stopping, so the iteration's own error is not charged to the system
+	// under test either, even if the scenario wrapped it with %v.
+	interrupted bool
 }
 
 // VUConfig is the set of dependencies needed to construct a VU.
@@ -111,6 +121,10 @@ type VUConfig struct {
 	// Vars are the run's settings, read through VU.Var. Shared, not copied:
 	// the VU only ever reads them.
 	Vars Vars
+	// Context is the context the VU runs with, the one the engine cancels to
+	// stop it. Requests and iterations that fail because it was cancelled are
+	// discarded rather than recorded as failures. Nil means never stopping.
+	Context context.Context
 }
 
 // NewVU constructs a virtual user.
@@ -148,6 +162,7 @@ func NewVU(cfg VUConfig) *VU {
 		baseTag:  base,
 		iterTag:  base,
 		vars:     cfg.Vars,
+		runCtx:   cfg.Context,
 	}
 	if vu.http != nil {
 		vu.http.attach(vu)
@@ -268,7 +283,7 @@ func (vu *VU) Checkf(name string, ok bool, format string, args ...any) bool {
 // scenario's Run does the same thing; Fail is for recording an additional
 // error without abandoning the iteration.
 func (vu *VU) Fail(err error) {
-	if err == nil {
+	if err == nil || vu.interruptedBy(err) {
 		return
 	}
 	vu.failed = true
@@ -315,12 +330,54 @@ func (vu *VU) BeginIteration(n int) {
 	vu.iterTag = vu.baseTag
 	vu.thinkTime = 0
 	vu.failed = false
+	vu.interrupted = false
+}
+
+// stopping reports whether LoadWave has cancelled the context this VU runs
+// with: the run ended, or a ramp-down retired this VU past its grace period.
+func (vu *VU) stopping() bool {
+	return vu.runCtx != nil && vu.runCtx.Err() != nil
+}
+
+// cancelledByStop reports whether err is the VU's own stop cutting a request
+// short, rather than anything the system under test did.
+//
+// Both halves are needed. context.Canceled alone could be the scenario
+// cancelling a context of its own, which is the scenario's business to
+// report; and a stopping VU alone could coincide with a genuine failure. A
+// per-request or client timeout is context.DeadlineExceeded, never Canceled,
+// so it is still a failure even if it lands as the run ends.
+func (vu *VU) cancelledByStop(err error) bool {
+	return err != nil && errors.Is(err, context.Canceled) && vu.stopping()
+}
+
+// interruptedBy reports whether an iteration error is a consequence of the
+// stop: either the cancellation itself, or anything after a request this
+// iteration lost to it, such as "login failed: status 0".
+func (vu *VU) interruptedBy(err error) bool {
+	return vu.cancelledByStop(err) || (vu.interrupted && vu.stopping())
+}
+
+// discardRequest accounts for a request or WebSocket dial cut off by the stop.
+// It is not a measurement of the system under test, so it stays out of every
+// http_req_* and ws_* metric and the failures list; http_reqs_cancelled keeps
+// it visible.
+func (vu *VU) discardRequest(name, method string) {
+	vu.interrupted = true
+	vu.rec.Count(MetricHTTPReqsCancelled, vu.iterTag.With(LabelName, name, LabelMethod, method), 1)
 }
 
 // EndIteration reports the accounting for the iteration just finished: the
 // time it took excluding think time, and whether it failed. The engine calls
 // this; scenarios do not.
+//
+// An iteration the VU's stop interrupted is discarded entirely: its error is
+// not a failure of the system under test, and its duration is truncated.
 func (vu *VU) EndIteration(elapsed time.Duration, err error) {
+	if err != nil && vu.interruptedBy(err) {
+		return
+	}
+
 	active := elapsed - vu.thinkTime
 	if active < 0 {
 		active = 0

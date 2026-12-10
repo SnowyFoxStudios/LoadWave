@@ -495,8 +495,9 @@ func (e *Engine) startVU(ctx context.Context, g *group) {
 	}()
 }
 
-// newVU builds a fresh virtual user for a slot.
-func (e *Engine) newVU(id int64, index int, g *group) *loadwave.VU {
+// newVU builds a fresh virtual user for a slot. ctx is the context the VU
+// runs with: requests cut off by its cancellation are discarded, not failed.
+func (e *Engine) newVU(ctx context.Context, id int64, index int, g *group) *loadwave.VU {
 	return loadwave.NewVU(loadwave.VUConfig{
 		ID:       id,
 		Index:    index,
@@ -507,6 +508,7 @@ func (e *Engine) newVU(id int64, index int, g *group) *loadwave.VU {
 		Logger:   e.log,
 		Tags:     e.planTags,
 		Vars:     e.cfg.Vars,
+		Context:  ctx,
 	})
 }
 
@@ -524,7 +526,7 @@ func (e *Engine) newVU(id int64, index int, g *group) *loadwave.VU {
 func (e *Engine) runVU(hardCtx, softCtx context.Context, h *vuHandle, index int, g *group) {
 	sc := g.scenario
 	for attempt := 0; ; attempt++ {
-		vu := e.newVU(h.id, index, g)
+		vu := e.newVU(hardCtx, h.id, index, g)
 
 		err := e.startHook(hardCtx, vu, sc)
 		if err == nil {
