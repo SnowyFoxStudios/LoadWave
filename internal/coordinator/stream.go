@@ -220,6 +220,10 @@ type Snapshot struct {
 	// recomputed from each endpoint's merged distribution.
 	Endpoints []metrics.EndpointSummary `json:"endpoints,omitempty"`
 
+	// WebSockets is the per-name breakdown of WebSocket sessions, kept out
+	// of Endpoints because a session has no response time or status.
+	WebSockets []metrics.WebSocketSummary `json:"webSockets,omitempty"`
+
 	// Failures explains what went wrong, which the metrics only count.
 	Failures []metrics.FailureSummary `json:"failures,omitempty"`
 }
@@ -244,6 +248,7 @@ func (c *Coordinator) Snapshot() Snapshot {
 	snapshot.Series = run.store.Summary()
 	snapshot.Totals = run.store.Totals()
 	snapshot.Endpoints = run.store.Endpoints()
+	snapshot.WebSockets = run.store.WebSockets()
 	snapshot.Failures = run.store.Failures()
 	snapshot.Events = append(snapshot.Events, run.Events()...)
 
@@ -268,6 +273,7 @@ func (c *Coordinator) RunSnapshot(runID string) (Snapshot, bool) {
 		Series:     run.store.Summary(),
 		Totals:     run.store.Totals(),
 		Endpoints:  run.store.Endpoints(),
+		WebSockets: run.store.WebSockets(),
 		Failures:   run.store.Failures(),
 		Events:     run.Events(),
 		Resolution: c.cfg.Store.Resolution.Seconds(),

@@ -6,6 +6,7 @@ package metrics
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -806,6 +807,13 @@ func (s *Store) Endpoints() []EndpointSummary {
 	}
 
 	s.cumulative.each(func(a *aggregate) {
+		// Only HTTP metrics make an endpoint. Other metrics carry a request
+		// name too — a WebSocket session is named "WS /path" — and letting
+		// them through creates a row with no requests, which reads as an
+		// endpoint that was never called. WebSockets() reports those.
+		if !isHTTPMetric(a.metric) {
+			return
+		}
 		name, ok := a.labels.Get(loadwave.LabelName)
 		if !ok || name == "" {
 			return
@@ -865,6 +873,113 @@ func (s *Store) Endpoints() []EndpointSummary {
 		}
 		return out[i].Name < out[j].Name
 	})
+	return out
+}
+
+// isHTTPMetric reports whether a metric describes HTTP requests.
+func isHTTPMetric(metric string) bool {
+	return strings.HasPrefix(metric, "http_")
+}
+
+// WebSocketSummary is one WebSocket name's whole-run view, merged across every
+// scenario and VU that opened it.
+//
+// It is a separate shape from EndpointSummary because a session is not a
+// request: it has a handshake time rather than a response time, lives for
+// seconds or minutes, and its traffic is messages rather than responses.
+type WebSocketSummary struct {
+	Name string `json:"name"`
+	// Sessions is how many connections were opened successfully.
+	Sessions uint64 `json:"sessions"`
+	// Attempts and ConnectFailures count dials; their ratio is
+	// ConnectFailureRate.
+	Attempts           uint64  `json:"attempts"`
+	ConnectFailures    uint64  `json:"connectFailures"`
+	ConnectFailureRate float64 `json:"connectFailureRate"`
+	// Connecting holds the handshake time percentiles, in milliseconds.
+	Connecting map[string]float64 `json:"connecting,omitempty"`
+	// Duration holds the session lifetime percentiles, in milliseconds,
+	// for sessions that were closed.
+	Duration     map[string]float64 `json:"duration,omitempty"`
+	MsgsSent     uint64             `json:"msgsSent"`
+	MsgsReceived uint64             `json:"msgsReceived"`
+}
+
+// WebSockets returns one row per WebSocket name, sorted by name.
+//
+// Percentiles are recomputed from each name's merged distribution, for the
+// same reason as in Endpoints: the per-label slices cannot be combined any
+// other way.
+func (s *Store) WebSockets() []WebSocketSummary {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	type accumulator struct {
+		summary    WebSocketSummary
+		connecting *hdr.Histogram
+		duration   *hdr.Histogram
+	}
+	byName := make(map[string]*accumulator)
+
+	merge := func(into **hdr.Histogram, from *hdr.Histogram) {
+		if from == nil || from.TotalCount() == 0 {
+			return
+		}
+		if *into == nil {
+			*into = s.cfg.Histogram.New()
+		}
+		(*into).Merge(from)
+	}
+
+	s.cumulative.each(func(a *aggregate) {
+		switch a.metric {
+		case loadwave.MetricWSSessions, loadwave.MetricWSConnecting, loadwave.MetricWSConnectFailed,
+			loadwave.MetricWSMsgsSent, loadwave.MetricWSMsgsReceived, loadwave.MetricWSSessionDuration:
+		default:
+			return
+		}
+		name, ok := a.labels.Get(loadwave.LabelName)
+		if !ok || name == "" {
+			return
+		}
+		acc, ok := byName[name]
+		if !ok {
+			acc = &accumulator{summary: WebSocketSummary{Name: name}}
+			byName[name] = acc
+		}
+
+		switch a.metric {
+		case loadwave.MetricWSSessions:
+			acc.summary.Sessions += uint64(a.sum)
+		case loadwave.MetricWSConnectFailed:
+			acc.summary.Attempts += a.count
+			acc.summary.ConnectFailures += a.nonZero
+		case loadwave.MetricWSConnecting:
+			merge(&acc.connecting, a.hist)
+		case loadwave.MetricWSSessionDuration:
+			merge(&acc.duration, a.hist)
+		case loadwave.MetricWSMsgsSent:
+			acc.summary.MsgsSent += uint64(a.sum)
+		case loadwave.MetricWSMsgsReceived:
+			acc.summary.MsgsReceived += uint64(a.sum)
+		}
+	})
+
+	out := make([]WebSocketSummary, 0, len(byName))
+	for _, acc := range byName {
+		summary := acc.summary
+		if summary.Attempts > 0 {
+			summary.ConnectFailureRate = float64(summary.ConnectFailures) / float64(summary.Attempts)
+		}
+		if acc.connecting != nil {
+			summary.Connecting = percentilesOf(acc.connecting)
+		}
+		if acc.duration != nil {
+			summary.Duration = percentilesOf(acc.duration)
+		}
+		out = append(out, summary)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 

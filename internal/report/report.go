@@ -69,6 +69,7 @@ type Data struct {
 	Headline    []Stat
 	Cards       []Card
 	Endpoints   []metrics.EndpointSummary
+	WebSockets  []metrics.WebSocketSummary
 	Failures    []metrics.FailureSummary
 	Thresholds  []coordinator.ThresholdResult
 	Agents      []coordinator.AgentInfo
@@ -125,6 +126,7 @@ func Build(snapshot coordinator.Snapshot, now time.Time) (Data, error) {
 		Version:    buildinfo.Version(),
 		Totals:     snapshot.Totals,
 		Endpoints:  snapshot.Endpoints,
+		WebSockets: snapshot.WebSockets,
 		Failures:   snapshot.Failures,
 		Thresholds: snapshot.Run.Thresholds,
 		Agents:     snapshot.Agents,

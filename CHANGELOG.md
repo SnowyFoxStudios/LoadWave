@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the VU's HTTP client, carrying its cookies and headers, and records
   `ws_sessions`, `ws_connecting`, `ws_connect_failed`, `ws_msgs_sent`,
   `ws_msgs_received` and `ws_session_duration`.
+- WebSocket sessions get their own section in the HTML report, the dashboard
+  and the terminal summary: sessions, connect p95, connect failure rate,
+  messages sent and received, and session duration p95, per connection name.
+  The snapshot JSON carries them as `webSockets`; they are kept out of the
+  HTTP request table, where they could only show as empty rows.
 - Cardinality limits on every tier, with dropped samples surfaced in the report
   rather than silently understating the results.
 

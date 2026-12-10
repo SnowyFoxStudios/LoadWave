@@ -389,6 +389,83 @@ func TestStoreEndpointsMergePerName(t *testing.T) {
 	}
 }
 
+func TestStoreSeparatesWebSocketsFromEndpoints(t *testing.T) {
+	t.Parallel()
+
+	store := NewStore(StoreConfig{Resolution: time.Second, LateGrace: time.Second})
+	bucket := time.Now().Truncate(time.Second)
+
+	rec := NewRecorder(RecorderConfig{})
+	http := loadwave.NewLabels(loadwave.LabelName, "GET /board", loadwave.LabelStatus, "200")
+	ws := loadwave.NewLabels(loadwave.LabelName, "WS /live", loadwave.LabelMethod, "WS")
+	wsRefused := ws.With(loadwave.LabelStatus, "401", loadwave.LabelError, "handshake")
+
+	rec.Count(loadwave.MetricHTTPReqs, http, 1)
+	rec.Trend(loadwave.MetricHTTPReqDuration, http, 20)
+	rec.Rate(loadwave.MetricHTTPReqFailed, http, false)
+
+	// Eight sessions open, each handshake 10..80 ms; two are refused.
+	for i := range 8 {
+		rec.Rate(loadwave.MetricWSConnectFailed, ws, false)
+		rec.Count(loadwave.MetricWSSessions, ws, 1)
+		rec.Trend(loadwave.MetricWSConnecting, ws, float64(10*(i+1)))
+		rec.Count(loadwave.MetricWSMsgsSent, ws, 3)
+		rec.Count(loadwave.MetricWSMsgsReceived, ws, 5)
+		rec.Trend(loadwave.MetricWSSessionDuration, ws, 1000)
+	}
+	for range 2 {
+		rec.Rate(loadwave.MetricWSConnectFailed, wsRefused, true)
+	}
+
+	if err := store.Ingest(rec.Flush("run-1", "node-a", bucket, time.Second, 1)); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+
+	// The WebSocket name must not leak into the request table as an empty
+	// row: that is the "WS /live  0  —" the report used to show.
+	endpoints := store.Endpoints()
+	if len(endpoints) != 1 || endpoints[0].Name != "GET /board" {
+		t.Fatalf("endpoints = %+v, want only GET /board", endpoints)
+	}
+
+	sockets := store.WebSockets()
+	if len(sockets) != 1 {
+		t.Fatalf("got %d WebSocket rows, want 1", len(sockets))
+	}
+	live := sockets[0]
+	if live.Name != "WS /live" {
+		t.Errorf("name = %q", live.Name)
+	}
+	if live.Sessions != 8 || live.Attempts != 10 || live.ConnectFailures != 2 {
+		t.Errorf("sessions/attempts/failures = %d/%d/%d, want 8/10/2",
+			live.Sessions, live.Attempts, live.ConnectFailures)
+	}
+	if math.Abs(live.ConnectFailureRate-0.2) > 0.001 {
+		t.Errorf("connect failure rate = %v, want 0.2", live.ConnectFailureRate)
+	}
+	if live.MsgsSent != 24 || live.MsgsReceived != 40 {
+		t.Errorf("messages sent/received = %d/%d, want 24/40", live.MsgsSent, live.MsgsReceived)
+	}
+	if got := live.Connecting["p95"]; got < 70 || got > 81 {
+		t.Errorf("connect p95 = %v, want about 80", got)
+	}
+	if got := live.Duration["p50"]; math.Abs(got-1000) > 10 {
+		t.Errorf("session duration p50 = %v, want about 1000", got)
+	}
+}
+
+func TestStoreWebSocketsEmptyWithoutSessions(t *testing.T) {
+	t.Parallel()
+
+	store := NewStore(StoreConfig{Resolution: time.Second, LateGrace: time.Second})
+	if err := store.Ingest(buildBatch(t, "node-a", time.Now().Truncate(time.Second), 1, 10)); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	if got := store.WebSockets(); len(got) != 0 {
+		t.Fatalf("WebSockets() = %+v for a run with no WebSocket traffic", got)
+	}
+}
+
 func TestStoreEvictsBeyondTheWindow(t *testing.T) {
 	t.Parallel()
 
